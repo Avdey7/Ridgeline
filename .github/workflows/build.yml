@@ -1,0 +1,45 @@
+name: Build Ridgeline
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write   # only to attach the APK to a release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Load signing key if set
+        env:
+          KEY_B64: ${{ secrets.RIDGELINE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/ridgeline.jks"
+            echo "RIDGELINE_KEYSTORE=$RUNNER_TEMP/ridgeline.jks" >> "$GITHUB_ENV"
+          fi
+      - name: Assemble release APK
+        env:
+          RIDGELINE_STORE_PASSWORD: ${{ secrets.RIDGELINE_STORE_PASSWORD }}
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Show what was built
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          T=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$T/aapt2" dump permissions "$APK"
+          "$T/apksigner" verify --print-certs "$APK"
+          cp "$APK" ridgeline.apk && sha256sum ridgeline.apk | tee ridgeline.apk.sha256
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v1.0.${GITHUB_RUN_NUMBER}" ridgeline.apk ridgeline.apk.sha256 --target "$GITHUB_SHA" --title "Ridgeline 1.0.${GITHUB_RUN_NUMBER}" --notes "Test build for Android 10 and later."

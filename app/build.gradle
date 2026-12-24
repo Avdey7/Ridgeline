@@ -1,0 +1,37 @@
+plugins { id 'com.android.application' }
+
+def keystore = System.getenv('RIDGELINE_KEYSTORE')   // path, set by CI only when the signing secrets exist
+
+android {
+    namespace 'com.avdey.ridgeline'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.avdey.ridgeline'
+        minSdk 29
+        targetSdk 34
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger())
+        versionName '1.0'
+    }
+    signingConfigs {
+        if (keystore) {
+            own {
+                storeFile file(keystore)
+                storePassword System.getenv('RIDGELINE_STORE_PASSWORD')
+                keyAlias 'ridgeline'
+                keyPassword System.getenv('RIDGELINE_STORE_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            debuggable false
+            minifyEnabled false
+            // Without the signing secrets this falls back to a throwaway debug key: it installs, but cannot update an older install.
+            signingConfig keystore ? signingConfigs.own : signingConfigs.debug
+        }
+    }
+    lint { checkReleaseBuilds false }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+
+dependencies { implementation 'com.google.android.gms:play-services-location:21.3.0' }

@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Ridgeline sleep tracker</title>
+<meta name="claude:search" content="A phone sleep tracker that draws the day's energy as a mountain ridge with a sun moving along it. A person logs bedtime, wake time, naps and energy check-ins, and sees sleep debt, energy peaks and dips, a caffeine cutoff, a lights-out time and a what-if slider for tonight. A Science tab charts the sleep-need studies and links the source behind each number. Dark teal dusk sky with coral accents. Also: sleep debt calculator, circadian rhythm app, energy schedule.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<style>@font-face{font-family:'Familjen Grotesk';font-weight:400;src:url(font-400.woff2) format('woff2')}@font-face{font-family:'Familjen Grotesk';font-weight:500;src:url(font-500.woff2) format('woff2')}@font-face{font-family:'Familjen Grotesk';font-weight:600;src:url(font-600.woff2) format('woff2')}@font-face{font-family:'Familjen Grotesk';font-weight:700;src:url(font-700.woff2) format('woff2')}</style>
+<style>
+:root{color-scheme:dark;--ground:#0b2226;--lift:#14343a;--line:#2a4f54;--ink:#eef6f2;--soft:#a9c6c3;--sun:#ff8f6b;--back:#3f7875}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.5 "Familjen Grotesk",system-ui,sans-serif;overflow-x:clip;padding-bottom:88px}
+h1,h2,p{margin:0}h2{font-size:22px;line-height:1.15;font-weight:600}
+main>section{max-width:760px;margin:auto}main>section[hidden]{display:none}
+.pad{padding:24px 18px 0}.soft{color:var(--soft)}.small{font-size:14px}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;border:0;border-radius:12px;background:var(--lift);padding:8px 16px;font-weight:600;cursor:pointer}
+button.go{background:var(--sun);color:#2a0f07}button.bare{background:none;color:var(--soft);padding:8px 10px}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+input[type=time],input[type=number]{background:var(--ground);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:6px 10px;width:100%;font-size:16px}
+input[type=range]{width:100%;height:44px;accent-color:var(--sun);margin:0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<main>
+<section id="today">
+<style>
+.sky{position:relative;background:linear-gradient(#0e3a41,#2c6a69 48%,#d98f79 82%,#f3b08f);touch-action:pan-y}
+.sky header{display:flex;justify-content:space-between;align-items:center;padding:8px 8px 0 18px;font-weight:600}
+.sky header button{background:none;color:#fff}
+.say{padding:6px 18px 0;min-height:104px}.say h1{font-size:clamp(30px,8.5vw,44px);line-height:1.05;font-weight:700;text-wrap:balance}
+.say p{font-size:17px;margin-top:6px;color:#e2f1ec}
+#ridge{display:block;width:100%;height:290px;user-select:none;-webkit-user-select:none}
+#ridge text{font:600 13px "Familjen Grotesk",system-ui,sans-serif;fill:#fff}
+</style>
+<div class="sky">
+<header><span>Ridgeline</span><button id="openSet">Settings</button></header>
+<div class="say"><h1 id="now">Your day as a ridge</h1><p id="nowSub">Loading your nights</p></div>
+<svg id="ridge" role="img" aria-label="Your predicted energy from waking to tomorrow morning"></svg>
+</div>
+<style>
+.act{display:grid;gap:10px}.act .go{min-height:56px;font-size:18px}
+.debt{display:flex;align-items:end;gap:14px;flex-wrap:wrap}.debt b{font-size:54px;line-height:.95;font-weight:700}
+.meter{height:10px;border-radius:5px;background:var(--lift);margin:14px 0 8px;overflow:hidden}.meter i{display:block;height:100%;background:var(--sun);border-radius:5px}
+.feel{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:12px}.feel button{padding:6px 0;font-size:14px}
+.rows{list-style:none;margin:12px 0 0;padding:0}.rows li{display:grid;grid-template-columns:84px 1fr;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.rows time{font-weight:600}.rows .past{opacity:.55}.rows .next time{color:var(--sun)}
+.setup{background:var(--lift);border-radius:16px;padding:18px;display:grid;gap:12px}
+.three{display:grid;gap:8px}.three label{display:grid;grid-template-columns:1fr 150px;align-items:center;gap:10px}.two label{font-size:14px;color:var(--soft);display:grid;gap:4px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end}
+</style>
+<div class="pad" id="setupBox" hidden><form class="setup" id="setup">
+<h2>Set your usual times</h2><p class="soft">The ridge above is a guess until these are yours. You can fine-tune each day in Settings.</p>
+<div class="three"><label>Bedtime<input type="time" id="suBed" value="23:00" required></label><label>Workday wake<input type="time" id="suWork" value="06:30" required></label><label>Weekend wake<input type="time" id="suEnd" value="08:00" required></label></div>
+<button class="go">Draw my ridge</button></form></div>
+<div class="pad" id="autoBox" hidden><div class="setup"><h2>Track sleep automatically</h2><p class="soft" id="autoSay"></p><button class="go" id="autoPhone">Use this phone</button><button id="autoWatch" style="background:var(--ground)">Connect a watch or health app</button></div></div>
+<div class="pad act"><button class="go" id="main">Going to sleep</button><div class="two"><button id="logNight">Log last night</button><button id="logNap">Add a nap</button></div></div>
+<div class="pad"><div class="debt"><b id="debt">0m</b><h2>sleep debt</h2></div><div class="meter"><i id="meter" style="width:0"></i></div><p class="soft" id="debtSay"></p></div>
+<div class="pad"><h2>How is your energy right now?</h2><p class="soft small" id="tune"></p><div class="feel" id="feel"></div></div>
+<div class="pad"><h2>Your day, hour by hour</h2><ul class="rows" id="rows"></ul></div>
+</section>
+
+<section id="tonight" hidden>
+<style>
+.big{font-size:clamp(44px,14vw,68px);line-height:1;font-weight:700;margin:6px 0 4px}
+.out{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:8px}.out div{background:var(--lift);border-radius:14px;padding:14px 12px}.out b{display:block;white-space:nowrap;font-size:clamp(18px,5.6vw,26px);line-height:1.1}
+#next{display:block;width:100%;height:170px;margin-top:20px;background:linear-gradient(#2c6a69,#d98f79 85%)}
+#next text{font:600 13px "Familjen Grotesk",system-ui,sans-serif;fill:#fff}
+</style>
+<div class="pad"><h2>If you go to bed at</h2><p class="big" id="planBed"></p>
+<input type="range" id="plan" min="-180" max="240" step="5" value="0" aria-label="Bedtime tonight">
+<div class="two" style="margin-top:6px"><label>Wake up tomorrow<input type="time" id="planWake"></label><button id="planReset">Use suggested time</button></div>
+<div class="out" id="out"></div></div>
+<svg id="next" role="img" aria-label="Tomorrow's predicted energy for this bedtime"></svg>
+<div class="pad"><p id="planSay"></p></div>
+<div class="pad"><h2>Getting ready</h2><ul class="rows" id="prep"></ul></div>
+</section>
+
+<section id="nights" hidden>
+<style>
+.night{display:grid;grid-template-columns:58px 1fr 70px;gap:10px;align-items:center;width:100%;text-align:left;background:none;border-radius:0;padding:4px 0;font-weight:500}
+.night span:last-child{white-space:nowrap;text-align:right;font-weight:600}.track{position:relative;height:26px;background:var(--lift);border-radius:6px}
+.track i{position:absolute;top:0;bottom:0;border-radius:6px;background:var(--sun)}.track em{position:absolute;inset:0;font:500 14px/26px inherit;font-style:normal;color:var(--soft);padding-left:10px}
+.axis{display:grid;grid-template-columns:58px 1fr 70px;gap:10px;font-size:13px;color:var(--soft)}.axis div{display:flex;justify-content:space-between}
+</style>
+<div class="pad"><h2 id="nHead">Your last 14 nights</h2><p class="soft" id="nSub">Tap a night to add or fix it.</p></div>
+<div class="pad"><div class="axis"><span></span><div><span>8 PM</span><span>midnight</span><span>4 AM</span><span>8</span><span>noon</span></div><span></span></div><div id="list"></div></div>
+<div class="pad"><h2>What stands out</h2><ul class="rows" id="facts" style="margin-bottom:12px"></ul></div>
+</section>
+<section id="science" hidden>
+<style>
+#science a{color:var(--sun)}#science h3{margin:0;font-size:17px;line-height:1.25}#science ul{list-style:none;margin:14px 0 0;padding:0}
+.studies li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:12px 0;border-top:1px solid var(--line)}.studies .val{font-weight:600}.studies .small,.scale{grid-column:1/-1}
+.scale{position:relative;height:16px;border-radius:8px;background:var(--lift);margin:6px 0 4px}.scale i{position:absolute;inset:0 auto 0 0;background:var(--back);border-radius:8px}.scale b{position:absolute;top:-2px;width:20px;height:20px;margin-left:-10px;border-radius:50%;background:var(--sun);border:3px solid var(--ground)}
+.ends{display:flex;justify-content:space-between;font-size:13px;color:var(--soft);margin-top:14px}.studies{margin-top:4px!important}
+.proof li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:start;padding:14px 0;border-top:1px solid var(--line)}.proof p{grid-column:1/-1}.tag{background:var(--lift);border-radius:8px;padding:3px 9px;font-size:13px;font-weight:600}
+.plain{padding-left:20px!important;list-style:disc!important;display:grid;gap:8px}
+</style>
+<div class="pad"><h2>Sleep need, from research</h2><p class="big" id="sciNeed">8h 30m</p><p id="sciFrom"></p><p class="soft" id="sciNow" style="margin:8px 0 12px"></p><button class="go" id="useNeed" hidden></button></div>
+<div class="pad"><h2>What the studies found</h2><div class="ends"><span>6h</span><span>7h</span><span>8h</span><span>9h</span><span>10h</span></div><ul class="studies"><li><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC5075948/">Kitamura 2016</a><span class="val">8h 25m</span><div class="scale"><i style="left:32.2%;width:49.3%"></i><b style="left:60.2%"></b></div><span class="soft small">15 men aged 20 to 26, up to 12 hours in bed for nine nights</span></li><li><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC2582347">Klerman and Dijk 2008</a><span class="val">8h 54m</span><div class="scale"><i style="left:62.5%;width:20.0%"></i><b style="left:72.5%"></b></div><span class="soft small">35 adults aged 18 to 32, 16 hours a day to sleep</span></li><li><a href="https://pubmed.ncbi.nlm.nih.gov/12683469/">Van Dongen 2003</a><span class="val">8h 10m</span><div class="scale"><i style="left:35.7%;width:36.6%"></i><b style="left:54.0%"></b></div><span class="soft small">Sleep needed to stop attention lapses building up</span></li><li><a href="https://pubmed.ncbi.nlm.nih.gov/29073412/">National Sleep Foundation</a><span class="val">7 to 9h</span><div class="scale"><i style="left:25.0%;width:50.0%"></i></div><span class="soft small">18-expert panel, young adults and adults</span></li><li><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC4434546/">US sleep medicine societies</a><span class="val">7h or more</span><div class="scale"><i style="left:25.0%;width:75.0%"></i></div><span class="soft small">Expert consensus, a minimum for all adults</span></li></ul><p class="soft small">Dots are averages. For Kitamura the bar is the full spread between people. For the next two it is the uncertainty of the average. For the panels it is the advised range.</p></div>
+<div class="pad"><h2>Find your own number</h2><p style="margin-top:8px">Labs measure sleep need by letting people sleep as long as they can for days. The first nights run long because the body is catching up, then sleep settles at a steady level.</p><p style="margin-top:10px">At home, on days off: go to bed at your usual time, set no alarm for 7 nights in a row, and tick "Woke up without an alarm" each day. The app drops the first 3 nights and uses the rest.</p><div class="meter"><i id="testBar" style="width:0"></i></div><p class="soft" id="testSay"></p></div>
+<div class="pad"><h2>What each feature rests on</h2><ul class="proof"><li><h3>Sleep debt adds up</h3><span class="tag">Experiment</span><p class="soft">Two weeks of 6 hours or less in bed hurt thinking as much as up to two nights with no sleep, and people barely noticed. <a href="https://pubmed.ncbi.nlm.nih.gov/12683469/">Read the study</a></p></li><li><h3>Debt fades over 7 days</h3><span class="tag">Tested model</span><p class="soft">A performance model fitted to lab data found this memory for past sleep, then predicted results in other studies. <a href="https://pubmed.ncbi.nlm.nih.gov/26518594/">Read the study</a></p></li><li><h3>The energy curve</h3><span class="tag">Tested theory</span><p class="soft">Sleep pressure and the body clock combine to set alertness. The exact shape and 0 to 100 score are this app's own. <a href="https://pubmed.ncbi.nlm.nih.gov/15018264/">Read the study</a></p></li><li><h3>Last coffee, 8.8 hours before bed</h3><span class="tag">24 studies pooled</span><p class="soft">That is for one cup with about 107 mg of caffeine. People clear it at very different speeds. <a href="https://pubmed.ncbi.nlm.nih.gov/36870101/">Read the study</a></p></li><li><h3>Naps of 10 to 20 minutes</h3><span class="tag">Small experiment</span><p class="soft">After a 5 hour night, 10 minutes of sleep worked best overall. 30 minutes left people groggy at first. <a href="https://pubmed.ncbi.nlm.nih.gov/16796222/">Read the study</a></p></li><li><h3>Dim lights 3 hours before bed</h3><span class="tag">Expert consensus</span><p class="soft">Researchers advise very low evening light, starting at least 3 hours before bed. <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC8929548">Read the study</a></p></li><li><h3>Regular sleep times</h3><span class="tag">Large study, link only</span><p class="soft">Regular sleepers had lower death rates over about 6 years. It cannot prove that regularity was the cause. <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC10782501">Read the study</a></p></li><li><h3>Last big meal, 3 hours before bed</h3><span class="tag">Survey, link only</span><p class="soft">Students who ate later woke more in the night. This is the weakest evidence here. <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC7215804">Read the study</a></p></li></ul></div>
+<div class="pad" style="padding-bottom:20px"><h2>What is not proven</h2><ul class="plain"><li>Ridgeline itself has never been tested in a study. It applies published findings.</li><li>The low, moderate and high debt levels, the extra hour at most for catching up, and the nap cutoff are this app's own choices.</li><li>Typed bedtimes are less exact than lab recordings, and one lab study found that recovering from a single hour of debt took four days, so payback may be slower than shown.</li><li>This is not a medical tool. If you sleep enough and still feel worn out, or you snore loudly or gasp at night, talk to a doctor.</li></ul></div>
+</section>
+</main>
+<style>
+nav{position:fixed;inset:auto 0 0;background:var(--ground);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,1fr);padding:6px 10px max(6px,env(safe-area-inset-bottom));z-index:2}
+nav a{color:var(--soft);text-decoration:none;font-weight:600;text-align:center;padding:12px 0;border-radius:12px}nav a[aria-current]{background:var(--lift);color:#fff}
+dialog{border:0;border-radius:20px;background:var(--lift);color:var(--ink);padding:20px;width:min(440px,calc(100vw - 24px));max-height:88vh;overflow:auto}dialog::backdrop{background:#041013cc}
+dialog form{display:grid;gap:14px}.end{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}dialog button{background:var(--ground)}dialog .go{background:var(--sun)}
+.check{display:flex;gap:10px;align-items:center;min-height:44px}.check input{width:22px;height:22px;accent-color:var(--sun)}
+.err{color:#ffc2ad}.err:empty{display:none}
+#days{display:grid;grid-template-columns:1fr 1fr;gap:10px}#days label{font-size:14px;color:var(--soft);display:grid;gap:4px}
+#toast{position:fixed;inset:auto 12px 84px;margin:auto;max-width:440px;background:#eef6f2;color:#0b2226;border-radius:14px;padding:6px 8px 6px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:52px;z-index:3}#toast[hidden]{display:none}#toast button{background:none;color:#a33a18}
+</style>
+<nav><a href="#today">Today</a><a href="#tonight">Tonight</a><a href="#nights">Nights</a><a href="#science">Science</a></nav>
+<dialog id="ed"><form id="edForm"><h2 id="edTitle"></h2>
+<div class="two"><label id="lbBed">Got in bed<input type="time" id="edBed" required></label><label>Woke up<input type="time" id="edWake" required></label></div>
+<label id="edLatBox" class="soft small">Minutes to fall asleep<input type="number" id="edLat" min="0" max="240" inputmode="numeric"></label>
+<label class="check" id="edNatBox"><input type="checkbox" id="edNat">Woke up without an alarm</label>
+<p class="err" id="edErr" role="alert"></p>
+<div class="end"><button type="button" class="bare" id="edDel">Delete</button><button type="button" id="edNo">Cancel</button><button class="go">Save</button></div></form></dialog>
+<dialog id="set"><form id="setForm"><h2>Settings</h2>
+<label>Sleep you need: <b id="needOut"></b><input type="range" id="need" min="6.5" max="10" step="0.25"></label>
+<p class="soft small">Studies of adults aged 18 to 32 average out near 8h 30m. The Science tab shows them, and how to find your own number.</p>
+<div class="two"><label>Usual bedtime<input type="time" id="sBed" required></label><label>Minutes to fall asleep<input type="number" id="sLat" min="0" max="120" inputmode="numeric"></label></div>
+<h2>Wake times</h2><div id="days"></div>
+<div id="nativeSet" hidden><button type="button" id="autoStop">Turn off phone tracking</button><label class="soft small" style="display:grid;gap:4px;margin-top:12px">Move nights from the web version: tap Copy my data there, then paste here<textarea id="paste" rows="3" style="font:inherit;color:inherit;background:var(--ground);border:1px solid var(--line);border-radius:10px;padding:8px"></textarea></label><button type="button" id="addPaste" style="margin-top:8px">Add pasted data</button></div>
+<p class="soft small" id="where"></p>
+<div class="end"><button type="button" class="bare" id="copy">Copy my data</button><button type="button" id="setNo">Cancel</button><button class="go">Save</button></div></form></dialog>
+<div id="toast" role="status" hidden><span></span><button>Undo</button></div>
+<script src="model.js"></script>
+<script>
+{
+const M=self.Sleep,{H,MIN}=M,$=i=>document.getElementById(i),KEY='ridgeline-v1';
+const fmt=t=>new Date(t).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
+const hm=t=>{const d=new Date(t);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+const dur=h=>{const m=Math.round(h*60),a=Math.floor(m/60),b=m%60;return a?(b?a+'h '+b+'m':a+'h'):b+'m'};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+const num=(v,d)=>Number.isFinite(+v)?+v:d;
+const DEF={k:'set',need:M.NEED,lat:15,bed:'23:00',wakes:['08:00','06:30','06:30','06:30','06:30','06:30','08:00']};
+
+/* Store: this phone first, then the private database. Changes made offline stay marked until saved. */
+let items={},dirty={},col=null,synced=false,flushing=false,note='Saved on this device. Connecting to your private storage.';
+try{const s=JSON.parse(localStorage.getItem(KEY)||'{}');items=s.items||{};dirty=s.dirty||{}}catch{}
+const keep=()=>{try{localStorage.setItem(KEY,JSON.stringify({items,dirty}))}catch{}};
+function put(id,v){if(v)items[id]=v;else delete items[id];dirty[id]=(dirty[id]||0)+1;keep();render();flush()}
+async function flush(){
+  if(!col||!synced||flushing)return;flushing=true;
+  try{let id;while((id=Object.keys(dirty)[0])){const n=dirty[id],v=items[id];
+    if(v)await col.doc(id).set(v);else await col.doc(id).delete();
+    if(dirty[id]===n)delete dirty[id];keep()}
+    note='Saved to your private storage. Nobody you share this app with can see your nights.'}
+  catch(e){note='Your latest change is on this device but not backed up yet.';if(e&&e.code==='unavailable')setTimeout(flush,8000+Math.random()*4000)}
+  flushing=false}
+async function connect(){
+  if(self.RidgeNative){note='Stored only on this phone. This app has no internet access.';return}
+  const c=self.claude;if(!c||!c.use){note='Saved on this device only.';return}
+  const [db,user]=await Promise.all([c.use('db'),c.use('user')]);const id=user&&await user.id();
+  if(!db||!id){note='Saved on this device only.';return}
+  col=db.collection('data/users/'+id);
+  col.onSnapshot(s=>{if(s.metadata.fromCache)return;
+    const got={};s.docs.forEach(d=>got[d.id]=JSON.parse(JSON.stringify(d.data())));
+    for(const k in dirty)if(items[k])got[k]=items[k];else delete got[k];
+    items=got;synced=true;note='Saved to your private storage. Nobody you share this app with can see your nights.';keep();render();flush()},
+    ()=>{col=null;note='Storage is not reachable. New entries stay on this device.'});
+}
+
+/* Everything the screens need, worked out from the saved items. */
+let tab='today',planOff=0,planWakeSet=null,scrub=null,cur;
+const of=k=>Object.entries(items).filter(([,v])=>v&&v.k===k).map(([id,v])=>({id,...v}));
+/* The first version saved 8 h for everyone without asking; only a number the person picked (src) is kept over the research one. */
+const settings=()=>{const v={...DEF,...(items.settings||{})};if(!v.src&&v.need===8)v.need=M.NEED;return v};
+const plannedWake=(key,s)=>{const [y,m,d]=key.split('-').map(Number);return M.at(key,s.wakes[new Date(y,m-1,d).getDay()])};
+function work(){
+  const now=Date.now(),s=settings(),nights=of('night').filter(n=>n.wake>n.bed),naps=of('nap').filter(n=>n.wake>n.bed),live=items.live;
+  const by={};for(const n of nights)by[M.dayKey(n.wake)]=M.slept(n);for(const n of naps){const k=M.dayKey(n.wake);if(by[k]!=null)by[k]+=M.slept(n)}
+  const last=nights.filter(n=>n.wake<=now&&now-n.wake<22*H).sort((a,b)=>b.wake-a.wake)[0];
+  let key=M.dayKey(now),wake;
+  if(last){wake=last.wake;key=M.dayKey(wake)}else{wake=plannedWake(key,s);if(now<wake){key=M.addDays(key,-1);wake=plannedWake(key,s)}}
+  const D=M.debt(by,s.need,key);
+  const ub=M.at(key,s.bed),wk=M.at(key,s.wakes[1]),fall=M.clock(wk-((wk-ub+24*H)%(24*H)-s.lat*MIN)/2);
+  const mid=M.midSleep(nights,fall),checks=of('check').sort((a,b)=>b.t-a.t).slice(0,60),shift=M.fitShift(checks,mid);
+  const tKey=M.addDays(key,1),wakeNext=planWakeSet?M.at(tKey,planWakeSet):plannedWake(tKey,s);
+  const pay=Math.min(1,D.hours*.2),best=Math.max(wake+11*H,Math.round((wakeNext-(s.need+pay)*H-s.lat*MIN)/(5*MIN))*5*MIN);
+  const bed=best+planOff*MIN,from=live?live.bed:Math.max(best,now),slept=last?M.slept(last):Math.max(0,(wake-M.at(M.addDays(key,ub>wk?-1:0),s.bed))/H-s.lat/60);
+  const sleeps=[...naps.filter(n=>n.bed>=wake).map(n=>({from:n.bed+(n.lat||0)*MIN,to:n.wake})),{from:from+s.lat*MIN,to:Math.max(wakeNext,from+H)}];
+  const ctx={wake,slept,debt:D.hours,mid,shift,sleeps},pts=M.curve(ctx),z=M.zones(pts,wake,best);
+  const got=Math.max(0,(wakeNext-bed)/H-s.lat/60);
+  return{now,s,nights,naps,live,by,last,key,wake,D,mid,shift,checks,wakeNext,best,bed,slept,ctx,pts,z,got,tKey}
+}
+const NAME={groggy:'Shaking off sleep',peak1:'Morning peak',dip:'Afternoon dip',peak2:'Evening peak',wind:'Time to wind down'};
+function state(c,t){
+  if(c.live&&t>=c.live.bed)return['Sleep well','In bed since '+fmt(c.live.bed)];
+  if(t>=c.best)return['Past your bedtime','The aim was lights out at '+fmt(c.best)];
+  const z=c.z.find(z=>t>=z.from&&t<z.to);if(z)return[NAME[z.id],'Until '+fmt(z.to)];
+  const n=c.z.filter(z=>z.from>t).sort((a,b)=>a.from-b.from)[0];
+  if(!n)return['Easing off','Lights out at '+fmt(c.best)];
+  const up=n.id.startsWith('peak');return[up?'Climbing':'Easing off',NAME[n.id]+' starts at '+fmt(n.from)];
+}
+const line=(pts,X,Y)=>pts.map((p,i)=>(i?'L':'M')+X(p.t).toFixed(1)+' '+Y(p.e).toFixed(1)).join('');
+function smooth(pts){return pts.map((p,i)=>{let a=0,n=0;for(let j=Math.max(0,i-3);j<=Math.min(pts.length-1,i+3);j++){a+=pts[j].e;n++}return{t:p.t,e:a/n}})}
+function draw(){
+  const c=cur,el=$('ridge'),W=el.clientWidth,Ht=290;if(!W||!c)return;
+  const X=t=>(t-c.wake)/(24*H)*W,Y=e=>Ht-34-e/82*(Ht-62),pts=smooth(c.pts),free=smooth(M.curve({...c.ctx,debt:0,slept:Math.max(c.slept,c.s.need)}));
+  const area=p=>line(p,X,Y)+`L${W} ${Ht}L0 ${Ht}Z`,t=scrub??Math.min(Math.max(c.now,c.wake),c.wake+24*H),sx=X(t),sy=Y(M.energyAt(pts,t));
+  let o=`<defs><linearGradient id="g" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#1d4d50"/><stop offset="1" stop-color="#0b2226"/></linearGradient></defs>`;
+  const bx=X(c.best);
+  for(let i=0;i<16;i++){const x=bx+8+((i*61)%97)/97*(W-bx-14);o+=`<circle cx="${x}" cy="${8+(i*37)%120}" r="${i%3?1:1.7}" fill="#fff" opacity=".8"/>`}
+  const mx=(bx+W)/2;o+=`<path d="M${mx+4} 34a15 15 0 1 0 12 24a12 12 0 0 1-12-24z" fill="#fdeee2"/>`;
+  o+=`<path d="${area(free)}" fill="#5d9490"/><path d="${area(pts)}" fill="url(#g)"/>`;
+  o+=`<circle cx="${sx}" cy="${sy}" r="22" fill="#ff8f6b" opacity=".35"/><circle cx="${sx}" cy="${sy}" r="11" fill="#ff8f6b" stroke="#fff" stroke-width="2.5"/>`;
+  for(const id of['peak1','dip','peak2']){const z=c.z.find(z=>z.id===id);if(!z)continue;const x=X(z.at),y=Y(M.energyAt(pts,z.at));if(Math.abs(x-sx)<34&&id!=='dip')continue;o+=`<text x="${x}" y="${y+24}" text-anchor="middle">${esc(fmt(z.at).replace(':00',''))}</text>`}
+  o+=`<text x="10" y="${Ht-12}">Wake ${esc(fmt(c.wake))}</text><text x="${Math.min(bx,W-120)}" y="${Ht-12}" text-anchor="middle">Bed ${esc(fmt(c.best))}</text>`;
+  const p=c.z.find(z=>z.id==='peak1');if(p&&c.D.hours>3){o+=`<text x="${X(p.at)}" y="${Y(M.energyAt(free,p.at))-10}" text-anchor="middle">with no sleep debt</text>`}
+  el.innerHTML=o;
+  const[a,b]=state(c,scrub??c.now);$('now').textContent=a;$('nowSub').textContent=scrub?fmt(scrub)+', energy '+Math.round(M.energyAt(pts,scrub))+' of 100':b;
+}
+function drawNext(){
+  const c=cur,el=$('next'),W=el.clientWidth;if(!W)return;
+  const mk=(got)=>smooth(M.curve({wake:c.wakeNext,slept:got,debt:M.nextDebt(c.D.hours,c.s.need,got),mid:c.mid,shift:c.shift,sleeps:[{from:c.wakeNext+16*H,to:c.wakeNext+24*H}]},16));
+  const a=mk(c.got),f=mk(Math.max(c.s.need,(c.wakeNext-c.best)/H-c.s.lat/60)),X=t=>(t-c.wakeNext)/(16*H)*W,Y=e=>160-e/85*125,area=p=>line(p,X,Y)+`L${W} 170L0 170Z`;
+  el.innerHTML=`<path d="${area(f)}" fill="#5d9490"/><path d="${area(a)}" fill="#0b2226"/><text x="18" y="24">Tomorrow${planOff>10?', with the suggested bedtime behind':''}</text>`+[0,5,10].map(h=>`<text x="${X(c.wakeNext+h*H)+18}" y="160">${esc(fmt(c.wakeNext+h*H).replace(':00',''))}</text>`).join('');
+}
+const row=(t,h,d,cls='')=>`<li class="${cls}"><time>${esc(t)}</time><div><b>${esc(h)}</b><br><span class="soft">${esc(d)}</span></div></li>`;
+function render(){
+  const c=cur=work(),{s,D,now}=c;
+  $('setupBox').hidden=!!items.settings;
+  $('main').textContent=c.live?"I'm awake":'Going to sleep';
+  $('logNight').textContent=c.live?'Cancel sleep':c.by[M.dayKey(now)]!=null?'Edit last night':'Log last night';
+  $('debt').textContent=D.logged?dur(D.hours):'?';$('meter').style.width=Math.min(100,D.hours/15*100)+'%';
+  $('debtSay').textContent=!D.logged?'Log last night to start your count. Add older nights in the Nights tab for a truer number.':
+    (D.hours<3?'Low. Your ridge is close to its full height.':D.hours<7?'Moderate. An earlier night or two brings it down.':'High. It is lowering your whole ridge today.')+` Based on ${D.logged} of the last 14 nights.`;
+  $('tune').textContent=c.checks.length<8?`${8-c.checks.length} more check-in${c.checks.length===7?'':'s'} and the ridge starts fitting itself to you.`:
+    c.shift?`Your check-ins moved the ridge ${dur(Math.abs(c.shift))} ${c.shift>0?'later':'earlier'}.`:'Your check-ins match the ridge so far.';
+  const r5=t=>Math.round(t/(5*MIN))*5*MIN,caf=r5(c.best-8.8*H),z=id=>c.z.find(z=>z.id===id),ev=[];
+  if(z('peak1'))ev.push([z('peak1').from,z('peak1').to,'Morning peak','Hardest thinking goes here, until '+fmt(z('peak1').to)+'.']);
+  ev.push([caf,caf,'Last coffee','Later caffeine can still be working at bedtime.']);
+  if(z('dip'))ev.push([z('dip').from,z('dip').to,'Afternoon dip',z('dip').at<c.best-7*H?'Light tasks, a walk, or a 10 to 20 minute nap.':'Light tasks or a walk. It is too close to bed for a nap.']);
+  if(z('peak2'))ev.push([z('peak2').from,z('peak2').to,'Evening peak','A good stretch for practice, training or projects.']);
+  ev.push([c.best-3*H,c.best-3*H,'Dim the lights','Evening light delays your body clock.'],[c.best-H,c.best,'Wind down','Put work and bright screens away.'],[c.best,c.best+H,'Lights out',`For ${dur((c.wakeNext-c.best)/H-s.lat/60)} of sleep before ${fmt(c.wakeNext)}.`]);
+  ev.sort((a,b)=>a[0]-b[0]);const nx=ev.findIndex(e=>e[0]>now);
+  $('rows').innerHTML=ev.map((e,i)=>row(fmt(e[0]),e[2],e[3],i===nx?'next':e[1]<now?'past':'')).join('');
+  /* Tonight */
+  $('planBed').textContent=fmt(c.bed);$('plan').value=planOff;$('plan').setAttribute('aria-valuetext',fmt(c.bed));
+  if(document.activeElement!==$('planWake'))$('planWake').value=hm(c.wakeNext);
+  const nd=M.nextDebt(D.hours,s.need,c.got);
+  $('out').innerHTML=[['Sleep',dur(c.got)],['Debt now',dur(D.hours)],['Debt after',dur(nd)]].map(([a,b])=>`<div><b>${b}</b><span class="soft small">${a}</span></div>`).join('');
+  let d=D.hours,n=0;while(d>1&&n<30){d=M.nextDebt(d,s.need,c.got);n++}
+  $('planSay').textContent=c.got<s.need-.1?`That is ${dur(s.need-c.got)} short of what you need.`:D.hours<=1?'That covers what you need.':n<30?`Keep this up and your debt drops under an hour in ${n} night${n===1?'':'s'}.`:'That holds your debt steady without clearing it.';
+  $('prep').innerHTML=row(fmt(r5(c.bed-8.8*H)),'Last coffee','About 9 hours before bed. A pre-workout drink needs about 13.')+row(fmt(c.bed-3*H),'Last big meal, dim the lights','Late meals are linked with waking at night. Bright light delays your body clock.')+row(fmt(c.bed-H),'Wind down','Put work and bright screens away.')+row(fmt(c.bed),'Lights out',`Allows ${s.lat} minutes to fall asleep.`);
+  /* Nights */
+  const t0=M.dayKey(now);let h='';
+  for(let k=0;k<14;k++){const key=M.addDays(t0,-k),ns=c.nights.filter(n=>M.dayKey(n.wake)===key)[0],[y,m,dd]=key.split('-').map(Number),lab=k?new Date(y,m-1,dd).toLocaleDateString('en-US',{weekday:'short',day:'numeric'}):'Today';
+    const base=M.at(M.addDays(key,-1),'20:00'),P=t=>M.clamp((t-base)/(16*H)*100,0,100);
+    h+=`<button class="night" data-day="${key}"><span>${lab}</span><span class="track">${ns?`<i style="left:${P(ns.bed)}%;width:${Math.max(2,P(ns.wake)-P(ns.bed))}%"></i>`:'<em>Add this night</em>'}</span><span>${ns?dur(c.by[key]):''}</span></button>`}
+  $('list').innerHTML=h;
+  const v=D.trail.filter(x=>x.got!=null),F=[],rec=c.nights.filter(n=>now-n.wake<14*864e5);
+  if(v.length){F.push([dur(v.reduce((a,b)=>a+b.got,0)/v.length),'Average night',`You are aiming for ${dur(s.need)}.`])}
+  const reg=M.regularity(c.nights,t0);
+  if(reg!=null)F.push([Math.round(reg)+' / 100','Sleep regularity','Typical in a study of 60,977 older UK adults was 81. Logs like this miss night wakings, so yours reads a little high.']);
+  science(c);
+  const mids=w=>{const a=rec.filter(n=>[0,6].includes(new Date(n.wake).getDay())===w).map(n=>{const x=M.clock((n.bed+n.wake)/2);return x>14?x-24:x});return a.length>1?a.reduce((p,q)=>p+q,0)/a.length:null},we=mids(true),wd=mids(false);
+  if(we!=null&&wd!=null)F.push([dur(Math.abs(we-wd)),'Weekend shift',Math.abs(we-wd)<1?'Weekends and workdays sit close together, which keeps Mondays easier.':`Weekend sleep runs ${we>wd?'later':'earlier'}, a bit like changing time zones twice a week.`]);
+  $('facts').innerHTML=F.length?F.map(f=>row(...f)).join(''):row('','Nothing yet','Add a few nights and patterns show up here.');
+  $('where').textContent=note;
+  document.querySelectorAll('nav a').forEach(a=>a.hash==='#'+tab?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+  for(const i of['today','tonight','nights','science'])$(i).hidden=i!==tab;
+  draw();if(tab==='tonight')drawNext();
+}
+
+function science(c){
+  const T=M.needTest(c.nights),n=Math.min(7,T.nights),goal=T.ready?Math.round(T.need*4)/4:M.NEED;
+  $('sciNeed').textContent=dur(goal);
+  $('sciFrom').textContent=T.ready?`Your own no-alarm nights averaged ${dur(T.avg)}. Blended with the research, your need is about ${dur(T.need)}, give or take ${dur(T.margin)}.`:'This is time asleep, averaged from three lab studies. One person can sit anywhere from about 7h 15m to 9h 15m.';
+  $('testBar').style.width=n/7*100+'%';$('testSay').textContent=T.ready?'Test complete. More no-alarm nights in a row will sharpen it.':`${n} of 7 nights in a row so far.`;
+  const same=Math.abs(c.s.need-goal)<.01;$('useNeed').hidden=same;$('useNeed').textContent='Use '+dur(goal)+' as my target';$('useNeed').dataset.v=goal;
+  $('sciNow').textContent=same?'Your target is already set to this.':'Your target is '+dur(c.s.need)+' right now.';
+}
+
+/* Undo bar */
+let tm;function toast(msg,undo){const t=$('toast');t.firstChild.textContent=msg;t.lastChild.hidden=!undo;t.lastChild.onclick=()=>{t.hidden=true;undo&&undo()};t.hidden=false;clearTimeout(tm);tm=setTimeout(()=>t.hidden=true,6000)}
+const save=(id,v,msg)=>{const old=items[id]&&{...items[id]};put(id,v);toast(msg,()=>put(id,old))};
+
+/* Night and nap editor */
+let ed=null;
+function openEd(kind,key,vals,id){
+  const s=settings(),n=vals||{};ed={kind,key,id:id||(kind==='night'?'n-'+key:'nap-'+Date.now())};
+  const [y,m,d]=key.split('-').map(Number);
+  $('edTitle').textContent=kind==='nap'?'Add a nap':'Night ending '+new Date(y,m-1,d).toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'});
+  $('edBed').value=n.bed||(kind==='nap'?hm(Date.now()-20*MIN):s.bed);$('edWake').value=n.wake||(kind==='nap'?hm(Date.now()):hm(plannedWake(key,s)));
+  $('edLat').value=n.lat??(kind==='nap'?0:s.lat);$('edNat').checked=!!n.natural;
+  $('edLatBox').hidden=$('edNatBox').hidden=kind==='nap';$('edNatBox').style.display=kind==='nap'?'none':'';$('lbBed').firstChild.textContent=kind==='nap'?'Fell asleep':'Got in bed';
+  $('edDel').hidden=!items[ed.id]||items[ed.id].k==='skip';$('edErr').textContent=items[ed.id]?.auto?'Detected by your '+items[ed.id].auto+'. Saving keeps your version instead.':'';if(!$('ed').open)$('ed').showModal()}
+const editNight=key=>{const n=items['n-'+key]?.k==='night'?items['n-'+key]:null;openEd('night',key,n&&{bed:hm(n.bed),wake:hm(n.wake),lat:n.lat,natural:n.natural})};
+$('edForm').onsubmit=e=>{e.preventDefault();
+  const wake=M.at(ed.key,$('edWake').value);let bed=M.at(ed.key,$('edBed').value);if(bed>=wake)bed=M.at(M.addDays(ed.key,-1),$('edBed').value);
+  const lat=M.clamp(num($('edLat').value,0),0,240),h=(wake-bed)/H-lat/60;
+  const err=wake>Date.now()+MIN?'That wake time has not happened yet.':h<=0?'That leaves no time asleep. Check the times.':h>(ed.kind==='nap'?6:16)?'That is '+dur(h)+'. Check the times.':'';
+  $('edErr').textContent=err;if(err)return;
+  const v={k:ed.kind,bed,wake,lat};if(ed.kind==='night')v.natural=$('edNat').checked;
+  $('ed').close();save(ed.id,v,dur(h)+(ed.kind==='nap'?' nap saved':' of sleep saved'))};
+$('edNo').onclick=()=>$('ed').close();let delId;$('edDel').onclick=()=>{delId=ed.id;$('ed').close();{const i=ed?.id||delId;save(i,items[i]?.auto?{k:'skip'}:null,'Night deleted')}};
+$('ed').onclose=()=>ed=null;
+
+/* Today */
+$('main').onclick=()=>{const now=Date.now(),l=items.live;
+  if(!l){save('live',{k:'live',bed:now},'Sleep started. Tap again when you wake up.');return}
+  const h=(now-l.bed)/H,key=M.dayKey(now),hr=new Date(l.bed).getHours();
+  if(h<5/60){save('live',null,'Too short to count, so nothing was logged');return}
+  if(h>16){put('live',null);openEd('night',key,{bed:hm(l.bed)});return}
+  const nap=(h<3&&hr>=9&&hr<20)||(items['n-'+key]?.k==='night'&&!items['n-'+key].auto),id=nap?'nap-'+now:'n-'+key,lat=nap?Math.min(10,h*15):Math.min(settings().lat,h*15);
+  put(id,{k:nap?'nap':'night',bed:l.bed,wake:now,lat:Math.round(lat),...(nap?{}:{natural:false})});put('live',null);
+  toast(dur(h-lat/60)+(nap?' nap logged':' of sleep logged'),()=>{put(id,null);put('live',l)})};
+$('logNight').onclick=()=>items.live?save('live',null,'Sleep cancelled'):editNight(M.dayKey(Date.now()));
+$('logNap').onclick=()=>openEd('nap',M.dayKey(Date.now()));
+$('feel').innerHTML=['Drained','Low','Okay','Good','Sharp'].map((w,i)=>`<button data-v="${i+1}">${w}</button>`).join('');
+$('feel').onclick=e=>{const v=+e.target.dataset?.v;if(!v)return;const c=work(),t=Date.now();
+  if(t<c.wake||t>c.wake+24*H){toast('Check in once your day has started');return}
+  save('c-'+t,{k:'check',t,v,wake:c.wake,slept:c.slept,debt:c.D.hours,mid:c.mid},'Check-in saved')};
+$('setup').onsubmit=e=>{e.preventDefault();const w=$('suWork').value,q=$('suEnd').value;put('settings',{...DEF,bed:$('suBed').value,wakes:[q,w,w,w,w,w,q]});toast('Your ridge is set')};
+const R=$('ridge'),seek=e=>{const b=R.getBoundingClientRect();scrub=cur.wake+M.clamp((e.clientX-b.left)/b.width,0,1)*24*H;draw()};
+R.onpointerdown=e=>{R.setPointerCapture(e.pointerId);seek(e)};R.onpointermove=e=>{if(scrub!=null)seek(e)};R.onpointerup=R.onpointercancel=()=>{scrub=null;draw()};
+
+/* Tonight, nights, settings */
+$('plan').oninput=e=>{planOff=+e.target.value;render()};$('planReset').onclick=()=>{planOff=0;planWakeSet=null;$('planWake').blur();render()};
+$('planWake').onchange=e=>{if(e.target.value){planWakeSet=e.target.value;render()}};
+$('list').onclick=e=>{const b=e.target.closest('[data-day]');if(b)editNight(b.dataset.day)};
+$('useNeed').onclick=e=>save('settings',{...settings(),need:+e.target.dataset.v,src:'you'},'Sleep target updated');
+const DAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+$('days').innerHTML=[1,2,3,4,5,6,0].map(i=>`<label>${DAYS[i]}<input type="time" id="w${i}" required></label>`).join('');
+const showNeed=()=>$('needOut').textContent=dur(+$('need').value);
+$('need').oninput=showNeed;
+function openSet(v){const s=v||settings();$('need').value=s.need;$('sBed').value=s.bed;$('sLat').value=s.lat;s.wakes.forEach((w,i)=>$('w'+i).value=w);showNeed();$('set').showModal()}
+const readSet=()=>({k:'set',src:'you',need:+$('need').value,lat:M.clamp(num($('sLat').value,15),0,120),bed:$('sBed').value,wakes:DAYS.map((_,i)=>$('w'+i).value)});
+$('openSet').onclick=()=>openSet();$('setNo').onclick=()=>$('set').close();
+$('setForm').onsubmit=e=>{e.preventDefault();$('set').close();save('settings',readSet(),'Settings saved')};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(JSON.stringify(items,null,1));$('where').textContent='Copied. Paste it anywhere to keep a backup.'}catch{$('where').textContent='Copying was blocked here.'}};
+
+/* Android app only: nights detected by the phone (Google Sleep API) or a watch (Health Connect). */
+const N=self.RidgeNative;
+self.ridgeSync=()=>{if(!N)return;let r;try{r=JSON.parse(N.read())}catch{return}
+  const add=M.detected(r.phone,r.watch,items);if(Object.keys(add).length){Object.assign(items,add);keep()}
+  $('nativeSet').hidden=false;$('autoStop').hidden=!r.phoneOn;$('autoPhone').hidden=!!r.phoneOn;$('autoWatch').hidden=!!r.watchOn||!r.watchSupported;
+  const bad=r.phoneOn&&r.phoneStatus==='error';$('autoBox').hidden=!bad&&(!!r.phoneOn||!!r.watchOn);if(bad)$('autoPhone').hidden=false;
+  $('autoSay').textContent=bad?'Google Play services could not start sleep tracking. Try again.':'The phone estimates when you fell asleep and woke up from movement and light. Keep it near your bed. Anything you type in always wins.';
+  render()};
+$('autoPhone').onclick=()=>N?.phone(true);$('autoStop').onclick=()=>N?.phone(false);$('autoWatch').onclick=()=>N?.watch();
+$('addPaste').onclick=()=>{let n=0;try{const b=M.cleanBackup(JSON.parse($('paste').value));for(const id in b)if(!items[id]||items[id].auto){items[id]=b[id];n++}}catch{}
+  if(n){keep();render();$('paste').value=''}$('where').textContent=n?n+' entries added.':'Nothing new found in that text.'};
+
+const route=()=>{const h=location.hash.slice(1);if(['today','tonight','nights','science'].includes(h)){tab=h;render();scrollTo(0,0)}};
+addEventListener('hashchange',route);
+document.querySelector('nav').onclick=e=>{const a=e.target.closest('a');if(a){e.preventDefault();tab=a.hash.slice(1);try{history.replaceState(null,'',a.hash)}catch{}render();scrollTo(0,0)}};
+const rz=new ResizeObserver(()=>{draw();if(tab==='tonight')drawNext()});rz.observe($('ridge'));rz.observe($('next'));
+setInterval(()=>{if(!document.hidden&&scrub==null)render()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
+const hot=self.claude?.hot;
+hot?.snapshot?.(()=>({tab,planOff,planWakeSet,ed:ed&&{kind:ed.kind,key:ed.key,id:ed.id,v:{bed:$('edBed').value,wake:$('edWake').value,lat:$('edLat').value,natural:$('edNat').checked}},set:$('set').open?readSet():null}));
+const start=d=>{d=d||{};if(d.tab)tab=d.tab;planOff=d.planOff||0;planWakeSet=d.planWakeSet||null;render();if(d.ed)openEd(d.ed.kind,d.ed.key,d.ed.v,d.ed.id);if(d.set)openSet(d.set)};
+render();route();hot?.ready?hot.ready(start):start(hot?.data);
+self.ridgeSync();
+connect().then(()=>{$('where').textContent=note}).catch(()=>{note='Saved on this device only.'});
+}
+</script>
+</body></html>
