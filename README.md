@@ -13,4 +13,4 @@ Sleep debt and energy tracker with automatic sleep detection.
 
 Every push to `main` builds the APK and attaches it to a release.
 
-Without a signing key, each build uses a throwaway key and cannot update an earlier install. To sign with your own key, add the Actions secrets `RIDGELINE_KEYSTORE_B64` (base64 of a keystore whose alias is `ridgeline`) and `RIDGELINE_STORE_PASSWORD`. Never commit the keystore.
+Builds are signed with a key held in the Actions secrets `RIDGELINE_KEYSTORE_B64` and `RIDGELINE_STORE_PASSWORD`, so each one installs over the last and keeps the saved nights. The build stops if the signature does not match. A fork needs its own key, with the alias `ridgeline`, and its own fingerprint in the workflow. Never commit the keystore.

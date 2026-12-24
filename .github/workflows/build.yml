@@ -37,7 +37,10 @@ jobs:
           APK=app/build/outputs/apk/release/app-release.apk
           T=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$T/aapt2" dump permissions "$APK"
-          "$T/apksigner" verify --print-certs "$APK"
+          "$T/apksigner" verify --print-certs "$APK" | tee certs.txt
+          # Public fingerprint of the update key. A build signed with anything else could not update an installed app.
+          grep -q "SHA-256 digest: ac0713912477a035767f584b0aae83a61147fb6955a30485a9980d9beed67c72" certs.txt \
+            || { echo "::error::Not signed with the Ridgeline key. Check the two repository secrets."; exit 1; }
           cp "$APK" ridgeline.apk && sha256sum ridgeline.apk | tee ridgeline.apk.sha256
       - name: Publish release
         env:
