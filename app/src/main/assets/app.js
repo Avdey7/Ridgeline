@@ -55,26 +55,46 @@ function state(c,t){
   if(t>=c.best)return['Time for bed','Aim for lights out now'];
   const z=c.z.find(z=>t>=z.from&&t<z.to);if(z)return[NAME[z.id],'Until '+fmt(z.to)];
   const n=c.z.filter(z=>z.from>t).sort((a,b)=>a.from-b.from)[0];
-  return n?[n.id.startsWith('peak')?'Energy is rising':'Energy is easing',NAME[n.id]+' at '+fmt(n.from)]:['Energy is easing','Bed at '+fmt(c.best)];
+  return n?[n.id.startsWith('peak')?'Energy is rising':'Energy is easing',(n.id==='wind'?'Wind down':NAME[n.id])+' at '+fmt(n.from)]:['Energy is easing','Bed at '+fmt(c.best)];
 }
 
 /* The two drawings */
 const line=(p,X,Y)=>p.map((q,i)=>(i?'L':'M')+X(q.t).toFixed(1)+' '+Y(q.e).toFixed(1)).join('');
 const smooth=p=>p.map((q,i)=>{let a=0,n=0;for(let j=Math.max(0,i-3);j<=Math.min(p.length-1,i+3);j++){a+=p[j].e;n++}return{t:q.t,e:a/n}});
+/* The hill is built once per change; dragging and the opening move only touch the sun, the trail and the text. */
+let geo=null,anim=null;
+const FAR=[[0,.66,.2,.5,.42,.64,.68,.46,1,.6],[0,.8,.28,.68,.56,.78,.82,.66,1,.74]];
+const range=(p,W,Ht)=>{let d=`M0 ${p[1]*Ht}`;for(let i=2;i<p.length;i+=2){const x0=p[i-2]*W,y0=p[i-1]*Ht,x=p[i]*W,y=p[i+1]*Ht,m=(x0+x)/2;d+=`C${m} ${y0} ${m} ${y} ${x} ${y}`}return d+`V${Ht}H0Z`};
+const pine=(x,y,s)=>`<path d="M${x} ${y-s}l${s*.3} ${s*.42}h-${s*.14}l${s*.26} ${s*.62}h-${s*.84}l${s*.26}-${s*.62}h-${s*.14}z"/>`;
+const phase=(c,t)=>c.live||t>=c.best-H||t<c.wake?'night':t<c.wake+2*H?'dawn':t>=c.best-4*H?'dusk':'day';
 function draw(){
-  const c=cur,el=$('ridge'),W=el.clientWidth,Ht=270;if(!W||!c)return;
-  const X=t=>(t-c.wake)/(24*H)*W,Y=e=>Ht-36-e/82*(Ht-70),pts=smooth(c.pts),free=smooth(M.curve({...c.ctx,debt:0,slept:Math.max(c.slept,c.s.need)}));
-  const area=p=>line(p,X,Y)+`L${W} ${Ht}L0 ${Ht}Z`,t=scrub??M.clamp(c.now,c.wake,c.wake+24*H),sx=M.clamp(X(t),12,W-12),sy=Y(M.energyAt(pts,t)),bx=X(c.best);
-  let o='<defs><linearGradient id="g" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#1d4d50"/><stop offset="1" stop-color="#0b2226"/></linearGradient></defs>';
-  for(let i=0;i<14;i++)o+=`<circle cx="${bx+8+((i*61)%97)/97*Math.max(0,W-bx-14)}" cy="${8+(i*37)%110}" r="${i%3?1:1.7}" fill="#fff" opacity=".8"/>`;
-  o+=`<path d="M${(bx+W)/2+4} 30a15 15 0 1 0 12 24a12 12 0 0 1-12-24z" fill="#fdeee2"/><path d="${area(free)}" fill="#5d9490"/><path d="${area(pts)}" fill="url(#g)"/>`;
-  for(const[id,w]of[['peak1','Peak'],['dip','Dip'],['peak2','Peak']]){const z=c.z.find(z=>z.id===id);if(!z)continue;const x=M.clamp(X(z.at),34,W-34),y=Y(M.energyAt(pts,z.at));if(Math.abs(x-sx)<30)continue;o+=`<text x="${x}" y="${y+24}" text-anchor="middle">${w}</text><text x="${x}" y="${y+41}" text-anchor="middle" opacity=".85">${esc(short(r5(z.at)))}</text>`}
-  if(scrub!=null)o+=`<path d="M${sx} 0V${Ht-34}" stroke="#fff" stroke-width="1.500" opacity=".7"/>`;
-  o+=`<circle cx="${sx}" cy="${sy}" r="21" fill="#ff8f6b" opacity=".35"/><circle cx="${sx}" cy="${sy}" r="11" fill="#ff8f6b" stroke="#fff" stroke-width="2.500"/>`;
-  o+=`<text x="18" y="${Ht-10}">Woke ${esc(short(c.wake))}</text><text x="${Math.min(bx,W-18)}" y="${Ht-10}" text-anchor="${bx>W-60?'end':'middle'}">Bed ${esc(short(c.best))}</text>`;
-  el.innerHTML=o;
-  const[a,b]=state(c,scrub??c.now);$('now').textContent=a;$('nowSub').textContent=scrub!=null?'At '+fmt(scrub):b+(ui.scrubbed?'':'. Drag the hill to look ahead.');
-}
+  const c=cur,el=$('ridge'),W=el.clientWidth,Ht=320;if(!W||!c)return;
+  const X=t=>(t-c.wake)/(24*H)*W,Y=e=>Ht-46-e/84*(Ht-112),pts=smooth(c.pts),free=smooth(M.curve({...c.ctx,debt:0,slept:Math.max(c.slept,c.s.need)}));
+  const top=line(pts,X,Y),over=line(free,X,Y),bx=X(c.best),by=Y(M.energyAt(pts,c.best)),night=phase(c,c.now)==='night',at=h=>c.wake+h*H,yy=t=>Y(M.energyAt(pts,t)),close_=`L${W} ${Ht}L0 ${Ht}Z`;
+  let o='<defs><linearGradient id="g" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#25605f"/><stop offset=".45" stop-color="#14393e"/><stop offset="1" stop-color="#0b2226"/></linearGradient><radialGradient id="gl"><stop offset="0" stop-color="#ffb08f" stop-opacity=".75"/><stop offset="1" stop-color="#ff8f6b" stop-opacity="0"/></radialGradient><clipPath id="past"><rect id="pastR" x="0" y="-20" height="400"/></clipPath><linearGradient id="fr" gradientUnits="userSpaceOnUse" x1="'+(bx-90)+'" x2="'+(bx-14)+'" y1="0" y2="0"><stop offset="0" stop-color="#d8f0ea"/><stop offset="1" stop-color="#d8f0ea" stop-opacity="0"/></linearGradient></defs>';
+  for(let i=0;i<30;i++){const x=((i*61)%97)/97*W;if(!night&&x<bx-10)continue;o+=`<circle cx="${x}" cy="${6+(i*41)%130}" r="${i%4?1:1.8}" fill="#fff" opacity="${i%3?.55:.9}"/>`}
+  const mx=Math.min((bx+W)/2,W-34);o+=`<path d="M${mx+4} 24a16 16 0 1 0 13 26a13 13 0 0 1-13-26z" fill="#fdeee2"/>`;
+  o+=`<path d="${range(FAR[0],W,Ht)}" fill="#fff" opacity=".08"/><path d="${range(FAR[1],W,Ht)}" fill="#0e3a41" opacity=".2"/>`;
+  /* What sleep debt takes away: the space up to the dashed line. */
+  if(c.D.hours>1)o+=`<path d="${over+close_}" fill="url(#fr)" opacity=".2"/><path d="${over}" fill="none" stroke="url(#fr)" stroke-width="1.600" stroke-dasharray="2 6" stroke-linecap="round" opacity=".95"/>`;
+  o+=`<g fill="#14393e">${[[6.3,12],[6.7,17],[7.1,13],[11.9,14],[12.3,19],[12.7,12]].filter(([h])=>at(h)<c.best-.8*H).map(([h,z])=>pine(X(at(h)),yy(at(h))+3,z)).join('')}</g>`;
+  o+=`<path d="${top+close_}" fill="url(#g)"/><path d="${top}" fill="none" stroke="#fff" stroke-width="1.500" opacity=".28"/><path d="${top}" fill="none" stroke="#ff8f6b" stroke-width="4" stroke-linecap="round" clip-path="url(#past)"/>`;
+  o+=`<g transform="translate(${M.clamp(bx,18,W-18)} ${by})"><circle r="30" cy="-6" fill="url(#gl)" opacity="${night?1:.45}"/><path d="M-15 4L0-18L15 4Z" fill="#fbe3d0"/><path d="M0-18L15 4H5Z" fill="#d98f79"/><path d="M-5 4L0-9L5 4Z" fill="${night?'#ffb35c':'#a85a45'}"/></g>`;
+  for(const[id,w]of[['peak1','Peak'],['dip','Dip'],['peak2','Peak']]){const z=c.z.find(z=>z.id===id);if(!z)continue;const x=M.clamp(X(z.at),36,W-36),y=yy(z.at);o+=`<text x="${x}" y="${y+34}" text-anchor="middle">${w}</text><text x="${x}" y="${y+51}" text-anchor="middle" class="q">${esc(short(r5(z.at)))}</text>`}
+  const p=c.z.find(z=>z.id==='peak1');if(p&&c.D.hours>3)o+=`<text x="${M.clamp(X(p.at),58,W-58)}" y="${Y(M.energyAt(free,p.at))-10}" text-anchor="middle">Fully rested</text>`;
+  o+=`<text x="18" y="${Ht-12}" class="q">Woke ${esc(short(c.wake))}</text><text x="${M.clamp(bx,60,W-18)}" y="${Ht-12}" text-anchor="${bx>W-60?'end':'middle'}" class="q">Bed ${esc(short(c.best))}</text>`;
+  o+=`<g id="sunG"><path id="sunL" d="M0 14V20" stroke="#fff" stroke-width="1.500" opacity="0"/><circle r="34" fill="url(#gl)"/><circle r="12" fill="#ff8f6b" stroke="#fff" stroke-width="3"/><g id="tip" visibility="hidden"><rect x="-44" y="-58" width="88" height="32" rx="16" fill="#eef6f2"/><text y="-37" text-anchor="middle" style="fill:#0b2226;font-size:15px"></text></g></g>`;
+  el.innerHTML=o;document.querySelector('.sky').dataset.phase=phase(c,c.now);
+  geo={W,X,Y,pts,sun:$('sunG'),past:$('pastR'),ln:$('sunL'),tip:$('tip'),tipT:$('tip').lastChild,tipR:$('tip').firstChild};
+  place(scrub??anim??M.clamp(c.now,c.wake,c.wake+24*H));say()}
+function place(t){const g=geo,x=M.clamp(g.X(t),13,g.W-13),on=scrub!=null;g.sun.setAttribute('transform',`translate(${x.toFixed(1)} ${g.Y(M.energyAt(g.pts,t)).toFixed(1)})`);g.past.setAttribute('width',Math.max(0,x));
+  g.ln.setAttribute('opacity',on?.6:0);g.ln.setAttribute('d',`M0 14V${(276-g.Y(M.energyAt(g.pts,t))).toFixed(0)}`);g.tip.setAttribute('visibility',on?'visible':'hidden');if(on){g.tipT.textContent=fmt(t);const dx=M.clamp(x,54,g.W-54)-x;g.tip.setAttribute('transform',`translate(${dx} 0)`)}}
+let said='';
+function say(){const c=cur,[a,b]=state(c,scrub??c.now);if(scrub!=null&&said&&a!==said)tick();said=a;$('now').textContent=a;$('nowSub').textContent=scrub!=null?'At '+fmt(scrub):b;$('hint').hidden=!!ui.scrubbed;
+  $('date').textContent=new Date(c.now).toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}
+/* Once per opening, the sun walks from waking up to now. */
+function walk(){if(matchMedia('(prefers-reduced-motion:reduce)').matches||!geo||!cur)return;const a=cur.wake,b=M.clamp(cur.now,a,a+24*H),t0=performance.now();
+  const f=n=>{const k=Math.min(1,(n-t0)/900);if(scrub!=null||tab!=='today'){anim=null;return}anim=k<1?a+(b-a)*(1-(1-k)**3):null;place(anim??b);if(k<1)requestAnimationFrame(f)};anim=a;requestAnimationFrame(f);setTimeout(()=>{if(anim!=null){anim=null;if(scrub==null)place(b)}},1600)}
 function drawNext(){
   const c=cur,el=$('next'),W=el.clientWidth;if(!W)return;
   const mk=g=>smooth(M.curve({wake:c.wakeNext,slept:g,debt:M.nextDebt(c.D.hours,c.s.need,g),mid:c.mid,shift:c.shift,sleeps:[]},16)),X=t=>(t-c.wakeNext)/(16*H)*W,Y=e=>140-e/85*112,area=p=>line(p,X,Y)+`L${W} 150L0 150Z`;
@@ -83,14 +103,18 @@ function drawNext(){
 
 /* Text blocks */
 const row=(t,h,d,cls='')=>`<li class="${cls}"><time>${esc(t)}</time><div><b>${esc(h)}</b><br><span class="soft">${esc(d)}</span></div></li>`;
+const ICON={up:'M3 17l6-7 4 4 8-9M15 5h6v6',down:'M3 7l6 7 4-4 8 9M15 19h6v-6',cup:'M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5zM16 10h2a2.500 2.500 0 0 1 0 5h-2M8 3v2M12 3v2',lamp:'M8 3h8l3 8H5zM12 11v9M8 21h8',book:'M12 6c-2-2-5-2-8-2v14c3 0 6 0 8 2 2-2 5-2 8-2V4c-3 0-6 0-8 2zM12 6v14',moon:'M20 14.500A8.500 8.500 0 1 1 9.500 4a7 7 0 0 0 10.500 10.500z',nap:'M4 5h8l-8 9h8M14 12h6l-6 7h6',bolt:'M13 3L5 14h6l-1 7 8-11h-6z'};
+const icon=k=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[k]}"/></svg>`;
+/* e = [from, to, title, detail, icon] */
+const steps=(ev,now)=>{const nx=ev.findIndex(e=>e[1]>now||e[0]>now);return ev.map((e,i)=>`<li class="${i===nx?'next':i<nx||nx<0?'past':''}"><span class="ic">${icon(e[4])}</span><div><b>${esc(e[2])}</b><span class="soft">${esc(e[3])}</span></div><time>${e[0]<=now&&e[1]>now?'Now':esc(fmt(e[0]))}</time></li>`).join('')};
 const CAF={cup:8.8,strong:13.2};
 function dayPlan(c){
   const z=id=>c.z.find(z=>z.id===id),ev=[],p1=z('peak1'),d=z('dip'),p2=z('peak2');
-  if(p1)ev.push([p1.from,p1.to,'Morning peak','Best time for hard thinking']);
-  if(CAF[c.s.caf]){const t=r5(c.best-CAF[c.s.caf]*H);ev.push([t,t,'Last coffee',c.s.caf==='strong'?'Strong caffeine lasts even longer':'So it wears off by bedtime'])}
-  if(d)ev.push([d.from,d.to,'Afternoon dip',d.at<c.best-7*H?'Easy tasks, a walk or a 10 to 20 minute nap':'Easy tasks or a walk']);
-  if(p2)ev.push([p2.from,p2.to,'Evening peak','Good for practice, training or projects']);
-  ev.push([c.best-3*H,c.best-3*H,'Dim the lights','Bright light keeps your body awake'],[c.best-H,c.best,'Wind down','Put work and bright screens away'],[c.best,c.best+H,'Lights out',dur((c.wakeNext-c.best)/H-c.s.lat/60)+' of sleep before '+fmt(c.wakeNext)]);
+  if(p1)ev.push([p1.from,p1.to,'Morning peak','Best time for hard thinking','up']);
+  if(CAF[c.s.caf]){const t=r5(c.best-CAF[c.s.caf]*H);ev.push([t,t,'Last coffee',c.s.caf==='strong'?'Strong caffeine lasts even longer':'So it wears off by bedtime','cup'])}
+  if(d)ev.push([d.from,d.to,'Afternoon dip',d.at<c.best-7*H?'Easy tasks, a walk or a 10 to 20 minute nap':'Easy tasks or a walk','down']);
+  if(p2)ev.push([p2.from,p2.to,'Evening peak','Good for practice, training or projects','up']);
+  ev.push([c.best-3*H,c.best-3*H,'Dim the lights','Bright light keeps your body awake','lamp'],[c.best-H,c.best,'Wind down','Put work and bright screens away','book'],[c.best,c.best+H,'Lights out',dur((c.wakeNext-c.best)/H-c.s.lat/60)+' of sleep before '+fmt(c.wakeNext),'moon']);
   return ev.sort((a,b)=>a[0]-b[0])
 }
 const level=h=>h<3?'Low':h<7?'Moderate':'High';
@@ -98,16 +122,16 @@ const level=h=>h<3?'Low':h<7?'Moderate':'High';
 /* One card at a time: whatever matters most right now */
 const tonightKey=c=>'n-'+M.dayKey(c.now);
 const hasBand=c=>c.nights.some(n=>n.auto==='watch');
+const FACES=['Drained','Low','Okay','Good','Sharp'].map((w,i)=>`<button data-v="${i+1}"><i style="--h:${5+i*5}px"></i>${w}</button>`).join('');
 function pickCard(c){
   if(!c.s.work)return'checkup';
-  if(c.live)return null;
+  if(c.live)return'live';
   const n=items[tonightKey(c)],up=plannedWake(M.dayKey(c.now),c.s);
   if(n?.auto==='phone'&&c.now-n.wake<16*H)return'confirm';
-  if(n?.auto==='watch'&&c.now-n.wake<8*H&&ui.seen!==tonightKey(c))return'last';
   if(N&&!nat.phoneOn&&!nat.watchOn&&!ui.noTrack)return'track';
   if(!n&&c.now>=up&&c.now<c.best-3*H)return nat.watchOn&&nat.mi&&hasBand(c)?'sync':'log';
   if(N?.openMi&&nat.watchSupported&&!nat.watchOn&&c.s.work&&!(c.now-ui.bandLater<3*864e5))return'band';
-  const lc=c.checks[0];if((!lc||c.now-lc.t>3*H)&&c.now>c.wake+H&&c.now<c.best-H)return'feel';
+  const lc=c.checks[0];if((!lc||c.now-lc.t>3*H)&&c.now>c.wake+H&&c.now<c.best-3*H)return'feel';
   return null
 }
 function renderCard(c){
@@ -115,34 +139,36 @@ function renderCard(c){
   const T={
     checkup:'<h2>Make it yours</h2><p class="soft">Five quick questions, about a minute.</p><button class="go wide" data-do="checkup">Start the check-up</button>',
     confirm:()=>`<div><h2>Did you sleep ${esc(dur(M.slept(n)))}?</h2><p class="soft">${esc(fmt(n.bed))} to ${esc(fmt(n.wake))}, from your ${dev(n)}</p></div><div class="pair"><button data-do="fix">Fix it</button><button class="go" data-do="yes">Looks right</button></div><button class="bare" data-do="yesNat">Yes, and I woke up without an alarm</button>`,
-    last:()=>{const w=M.heartOf(n,c.nights),d=c.by[M.dayKey(n.wake)]-c.s.need;return`<div><p class="soft small">Last night, from your ${dev(n)}</p><p class="mid">${esc(dur(c.by[M.dayKey(n.wake)]))}</p><p class="soft">${d>=-.25?'You met your target.':esc(dur(-d))+' under your target.'}${w?.high?` Sleeping heart rate was ${w.diff} above your usual.`:w&&!w.need?' Sleeping heart rate was normal for you.':''}</p></div><div class="pair"><button data-do="seen">Got it</button><button class="go" data-do="detail">See details</button></div>`},
+    live:'<div><h2>Tracking your sleep</h2><p class="soft">Tap the button below when you get up.</p></div><button data-do="cancel">Cancel sleep</button>',
     sync:'<div><h2>No sleep from your band yet</h2><p class="soft">Open Mi Fitness and pull down to sync, then come back.</p></div><button class="go wide" data-do="mi">Open Mi Fitness</button><button class="bare" data-do="fix">Add it myself</button>',
     band:'<div><h2>Got your band?</h2><p class="soft">Connect it for more exact nights and your sleeping heart rate.</p></div><button class="go wide" data-do="band">Set up my band</button><button class="bare" data-do="bandLater">Not yet</button>',
     track:'<h2>Skip the typing</h2><p class="soft">Your phone can log your sleep from movement and light. Keep it near your bed.</p><button class="go wide" data-do="phone">Track with this phone</button>'+(nat.watchSupported?'<button data-do="band">I have a watch or band</button>':'')+'<button class="bare" data-do="noTrack">I\'ll add nights myself</button>',
     log:'<h2>How did last night go?</h2><button class="go wide" data-do="fix">Add last night</button>',
-    feel:()=>`<div><h2>How is your energy?</h2><p class="soft small">${c.checks.length<8?`${8-c.checks.length} more and your curve starts fitting you`:c.shift?`Your curve moved ${esc(dur(Math.abs(c.shift)))} ${c.shift>0?'later':'earlier'} to fit you`:'Your curve matches you so far'}</p></div><div class="faces">${['Drained','Low','Okay','Good','Sharp'].map((w,i)=>`<button data-v="${i+1}"><i style="--h:${5+i*5}px"></i>${w}</button>`).join('')}</div>`
+    feel:()=>`<div><h2>How is your energy?</h2><p class="soft small">${c.checks.length<8?`${8-c.checks.length} more and your curve starts fitting you`:c.shift?`Your curve moved ${esc(dur(Math.abs(c.shift)))} ${c.shift>0?'later':'earlier'} to fit you`:'Your curve matches you so far'}</p></div><div class="faces">${FACES}</div>`
   }[k];$('card').innerHTML=typeof T==='function'?T():T;
 }
 const dev=n=>n.mi?'band':n.auto==='phone'||n.via==='phone'?'phone':'watch';
-const seen=()=>{ui.seen=tonightKey(cur);keepUi();render()};
 const confirmNight=natural=>{const id=tonightKey(cur),{auto,...v}=items[id];save(id,{...v,natural,via:auto},'Thanks, saved')};
 
 function render(){
   const c=cur=work(),{s,D,now}=c,sw=(id,on)=>$(id).setAttribute('aria-checked',!!on);
   if(tab==='today'){
-    const guess=D.logged<5&&s.seed!=null;
-    $('debt').textContent=D.logged||s.seed!=null?dur(D.hours):'?';$('debtSay').textContent=!D.logged&&s.seed==null?'Add a night to start':level(D.hours)+(guess?', first estimate':'');
-    $('bedAt').textContent=fmt(c.best);$('bedSay').textContent=c.best>c.full+10*MIN?'30 min earlier than usual':'For '+dur((c.wakeNext-c.best)/H-s.lat/60)+' of sleep';
-    const ev=dayPlan(c).filter(e=>e[1]>now||e[0]>now).slice(0,2);$('rows').innerHTML=ev.map((e,i)=>row(e[0]<=now?'Now':fmt(e[0]),e[2],e[3],i?'':'next')).join('');
+    const guess=D.logged<5&&s.seed!=null,known=D.logged||s.seed!=null,ln=c.nights.find(n=>M.dayKey(n.wake)===M.dayKey(now)),got=ln&&c.by[M.dayKey(now)],hw=M.heartOf(ln,c.nights),lv=level(D.hours);
+    $('debt').textContent=known?dur(D.hours):'?';$('debtSay').textContent=known?lv+(guess?', estimate':''):'Add a night to start';$('debtBar').innerHTML=['Low','Moderate','High'].map(x=>`<i class="${known&&x===lv?'on':''}"></i>`).join('');
+    $('lnBig').textContent=ln?dur(got):'Add it';$('lnSay').textContent=!ln?'Nothing logged yet':hw?.high?`Heart rate ${hw.diff} above usual`:got>=s.need-.25?'Target met':dur(s.need-got)+' short';$('lnBar').innerHTML=`<i style="width:${ln?M.clamp(got/s.need*100,4,100):0}%"></i>`;
+    const left=(c.best-now)/H,done=M.clamp((now-c.wake)/(c.best-c.wake),0,1);$('bedAt').textContent=fmt(c.best);
+    $('bedSay').textContent=(c.live?'Sleep well':left>0?'In '+dur(Math.max(1/60,left)):'Now')+(c.best>c.full+10*MIN?', 30 min earlier than usual':', for '+dur((c.wakeNext-c.best)/H-s.lat/60)+' of sleep');
+    $('ring').setAttribute('stroke-dashoffset',(1-done)*100);
+    $('glance').classList.toggle('eve',left<5);
+    $('rows').innerHTML=steps(dayPlan(c).filter(e=>e[1]>now||e[0]>now).slice(0,3),now);
     renderCard(c);renderFocus(c);
     const eve=now>c.best-3*H&&now<c.wake+22*H;$('sleepBar').hidden=!c.live&&!eve;$('main').textContent=c.live?"I'm awake":'Going to sleep';
-    $('logNight').textContent=c.live?'Cancel sleep':items[tonightKey(c)]?.k==='night'?'Edit last night':'Add last night';
     $('today').style.paddingBottom=$('sleepBar').hidden?'':'84px';draw()}
   if(tab==='tonight'){
     $('alarm').hidden=!N?.alarm;$('alarm').textContent='Set an alarm for '+fmt(c.wakeNext);$('planBed').textContent=fmt(c.bed);$('plan').value=planOff;$('plan').setAttribute('aria-valuetext',fmt(c.bed));$('planReset').hidden=!planOff&&!planWake;
     if(document.activeElement!==$('planWake'))$('planWake').value=hm(c.wakeNext);
     const nd=M.nextDebt(D.hours,s.need,c.got);$('planSay').textContent=`You'd sleep ${dur(c.got)}. Your sleep debt would ${Math.abs(nd-D.hours)<.1?'stay at '+dur(nd):(nd<D.hours?'drop':'grow')+' to '+dur(nd)}.`;
-    $('prep').innerHTML=(CAF[s.caf]?row(fmt(r5(c.bed-CAF[s.caf]*H)),'Last coffee','So it wears off in time'):'')+row(fmt(c.bed-3*H),'Dim the lights','And finish your last big meal')+row(fmt(c.bed-H),'Wind down','Put work and bright screens away')+row(fmt(c.bed),'Lights out',`Gives you ${s.lat} minutes to drift off`);
+    $('prep').innerHTML=steps([...(CAF[s.caf]?[[c.bed-CAF[s.caf]*H,'','Last coffee','So it wears off in time','cup']]:[]),[c.bed-3*H,'','Dim the lights','And finish your last big meal','lamp'],[c.bed-H,'','Wind down','Put work and bright screens away','book'],[c.bed,'','Lights out',`Gives you ${s.lat} minutes to drift off`,'moon']].map(e=>[r5(e[0]),r5(e[0]),...e.slice(2)]),now);
     drawNext()}
   if(tab==='nights')renderNights(c);
   if(tab==='me'){
@@ -290,8 +316,8 @@ const flip=k=>()=>{const r={...(settings().rem||{})};r[k]=!r[k];if(r[k]&&N&&!nat
 const go=t=>{tab=t;close();render();scrollTo(0,0)};
 document.querySelector('nav').onclick=e=>{const b=e.target.closest('button');if(b){tick();go(b.dataset.tab)}};
 $('card').onclick=e=>{const b=e.target.closest('button');if(!b)return;
-  if(b.dataset.v){const c=work(),t=Date.now();save('c-'+t,{k:'check',t,v:+b.dataset.v,wake:c.wake,slept:c.slept,debt:c.D.hours,mid:c.mid},'Got it, thanks');return}
-  ({checkup:startCheckup,yes:()=>confirmNight(false),yesNat:()=>confirmNight(true),fix:()=>edit('night',M.dayKey(Date.now())),phone:()=>N.phone(true),mi:()=>N.openMi('app'),band:()=>go('band'),bandLater:()=>{ui.bandLater=Date.now();keepUi();render()},seen,detail:()=>{seen();detail(M.dayKey(Date.now()))},noTrack:()=>{ui.noTrack=true;keepUi();render()}})[b.dataset.do]?.()};
+  if(b.dataset.v){feel(+b.dataset.v);return}
+  ({checkup:startCheckup,yes:()=>confirmNight(false),yesNat:()=>confirmNight(true),fix:()=>edit('night',M.dayKey(Date.now())),phone:()=>N.phone(true),mi:()=>N.openMi('app'),band:()=>go('band'),bandLater:()=>{ui.bandLater=Date.now();keepUi();render()},cancel:()=>save('live',null,'Sleep cancelled'),noTrack:()=>{ui.noTrack=true;keepUi();render()}})[b.dataset.do]?.()};
 $('main').onclick=()=>{const now=Date.now(),l=items.live;
   if(!l){save('live',{k:'live',bed:now},'Good night. Tap again when you wake up.');return}
   const h=(now-l.bed)/H,key=M.dayKey(now),hr=new Date(l.bed).getHours(),ex=items['n-'+key];
@@ -300,11 +326,16 @@ $('main').onclick=()=>{const now=Date.now(),l=items.live;
   const nap=(h<3&&hr>=9&&hr<20)||(ex?.k==='night'&&!ex.auto),id=nap?'nap-'+now:'n-'+key,lat=Math.round(nap?Math.min(10,h*15):Math.min(settings().lat,h*15));
   items[id]={k:nap?'nap':'night',bed:l.bed,wake:now,lat,...(nap?{}:{natural:false})};put('live',null);tick();
   toast(dur(h-lat/60)+(nap?' nap saved':'. Good morning!'),()=>{if(ex)items[id]=ex;else delete items[id];put('live',l)})};
-$('logNight').onclick=()=>items.live?save('live',null,'Sleep cancelled'):edit('night',M.dayKey(Date.now()));$('logNap').onclick=()=>edit('nap',M.dayKey(Date.now()));
+const adder=(k,t,d,f)=>{const b=el(`<button type="button" class="line add"><span class="ic">${icon(k)}</span><span>${esc(t)}<small>${esc(d)}</small></span></button>`);b.onclick=()=>{close();f()};return b};
+$('plus').onclick=()=>open(head('Add'),adder('moon',items[tonightKey(cur)]?.k==='night'?'Change last night':'Last night','When you slept',()=>edit('night',M.dayKey(Date.now()))),adder('nap','A nap','Short ones count too',()=>edit('nap',M.dayKey(Date.now()))),adder('bolt','How my energy feels','Helps the hill fit you',()=>open(head('How is your energy?'),faces())));
+const faces=()=>{const d=el(`<div class="faces">${FACES}</div>`);d.onclick=e=>{const b=e.target.closest('button');if(b){close();feel(+b.dataset.v)}};return d};
+function feel(v){const c=work(),t=Date.now();if(t<c.wake){toast('Check in once your day has started');return}save('c-'+t,{k:'check',t,v,wake:c.wake,slept:c.slept,debt:c.D.hours,mid:c.mid},'Got it, thanks')}
+$('tNight').onclick=()=>cur.by[M.dayKey(Date.now())]!=null?detail(M.dayKey(Date.now())):edit('night',M.dayKey(Date.now()));
 $('tDebt').onclick=()=>cur.D.logged||cur.s.seed!=null?open(EXPLAIN(cur)):go('nights');$('tBed').onclick=()=>go('tonight');
-$('allDay').onclick=()=>{const now=Date.now(),ev=dayPlan(cur),nx=ev.findIndex(e=>e[0]>now);open(head('Your day'),el(`<ul class="rows">${ev.map((e,i)=>row(fmt(e[0]),e[2],e[3],i===nx?'next':e[1]<now?'past':'')).join('')}</ul>`),btn('Close',close,'wide'))};
-const R=$('ridge'),seek=e=>{const b=R.getBoundingClientRect();scrub=cur.wake+M.clamp((e.clientX-b.left)/b.width,0,1)*24*H;draw()};
-R.onpointerdown=e=>{R.setPointerCapture(e.pointerId);seek(e)};R.onpointermove=e=>{if(scrub!=null)seek(e)};R.onpointerup=R.onpointercancel=()=>{scrub=null;if(!ui.scrubbed){ui.scrubbed=true;keepUi()}draw()};
+$('allDay').onclick=()=>open(head('Your day'),el(`<ul class="tl">${steps(dayPlan(cur),Date.now())}</ul>`),btn('Close',close,'wide'));
+const R=$('ridge'),seek=e=>{const b=R.getBoundingClientRect();scrub=cur.wake+M.clamp((e.clientX-b.left)/b.width,0,1)*24*H;place(scrub);say()};
+const drop=()=>{if(scrub==null)return;scrub=null;if(!ui.scrubbed){ui.scrubbed=true;keepUi()}place(M.clamp(cur.now,cur.wake,cur.wake+24*H));say()};
+R.onpointerdown=e=>{anim=null;R.setPointerCapture(e.pointerId);seek(e)};R.onpointermove=e=>{if(scrub!=null)seek(e)};R.onpointerup=R.onpointercancel=drop;
 stepper(document.querySelector('[data-step=planWake]'),'planWake','06:30',v=>{planWake=v;render()});
 $('plan').oninput=e=>{planOff=+e.target.value;render()};$('planReset').onclick=()=>{planOff=0;planWake=null;render()};
 $('list').onclick=e=>{const b=e.target.closest('[data-day]');if(b)detail(b.dataset.day)};$('more').onclick=()=>{longList=!longList;render()};
@@ -331,7 +362,7 @@ self.ridgeDenied=()=>{if(ui.want){delete ui.want;keepUi();toast('Reminders need 
 self.ridgeBack=()=>{if(sheet.open){close();return true}if($('intake').open){if(q>0){q--;ask();return true}return false}if(tab==='science'||tab==='band'){go('me');return true}if(tab!=='today'){go('today');return true}return false};
 
 const ro=new ResizeObserver(()=>{if(tab==='today')draw();if(tab==='tonight')drawNext()});ro.observe($('ridge'));ro.observe($('next'));
-setInterval(()=>{if(!document.hidden&&scrub==null&&!sheet.open)render()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
-render();self.ridgeSync();
+setInterval(()=>{if(!document.hidden&&scrub==null&&!sheet.open)render()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();if(Date.now()-(self.hid||0)>10*MIN)walk()}else self.hid=Date.now()});
+render();self.ridgeSync();walk();
 if(!items.settings&&!ui.skipped)startCheckup();
 }
