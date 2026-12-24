@@ -120,29 +120,82 @@
     }
     return pairs >= 5 ? -100 + 200 * same / all : null;
   }
-  /* Turn detected sessions into nights and naps. What the person typed or deleted always wins,
-     then a watch, then the phone. Returns only the entries that should change. */
-  function detected(phone, watch, items) {
-    const ok = a => (Array.isArray(a) ? a : []).filter(x => x && [x.from, x.to].every(Number.isFinite) && x.to > x.from && x.to - x.from < 16 * H)
-      .map(x => ({ bed: x.from, wake: x.to, lat: Math.round(clamp(x.awake || 0, 0, x.to - x.from) / MIN) }));
-    const best = {}, out = {}, long = (x, src) => { const k = 'n-' + dayKey(x.wake); if (slept(x) >= 3 && (!best[k] || (best[k].auto === src && slept(x) > slept(best[k])))) best[k] = { k: 'night', ...x, natural: false, auto: src }; };
-    const w = ok(watch), p = ok(phone); w.forEach(x => long(x, 'watch')); p.forEach(x => long(x, 'phone'));
-    const same = (a, b) => a && a.bed === b.bed && a.wake === b.wake && a.lat === b.lat && a.auto === b.auto;
-    for (const id in best) { const old = items[id]; if ((!old || old.auto) && !(old && old.auto === 'watch' && best[id].auto === 'phone') && !same(old, best[id])) out[id] = best[id]; }
-    const taken = Object.entries({ ...items, ...out }).filter(([, v]) => v.k === 'night' || v.k === 'nap');
-    for (const x of w) {
-      const id = 'nap-' + x.bed; if (slept(x) >= 3 || slept(x) < 0.15 || items[id]) continue;
-      if (!taken.some(([, v]) => v.bed < x.wake && v.wake > x.bed) && !Object.values(best).some(v => v.bed < x.wake && v.wake > x.bed)) out[id] = { k: 'nap', ...x, auto: 'watch' };
+  /* Turn detected sessions into nights and naps. What the person typed, fixed or deleted always wins, then a band
+     or watch, then the phone. Returns only the entries that should change.
+     A session is {from, to, awake, stages:[[code, startMinute, minutes]], hr, lo, app}; codes: w awake, l light, d deep, r REM. */
+  const MI = /^com\.(xiaomi\.wearable|mi\.health|xiaomi\.hm\.health)$/;
+  function sessions(a) {
+    const n = Number.isFinite, over = (x, y) => x.from < y.to && x.to > y.from;
+    const good = (Array.isArray(a) ? a : []).filter(x => x && n(x.from) && n(x.to) && x.to > x.from && x.to - x.from < 16 * H)
+      .sort((x, y) => MI.test(y.app || '') - MI.test(x.app || '') || (y.to - y.from) - (x.to - x.from));
+    const kept = []; for (const x of good) if (!kept.some(y => over(x, y))) kept.push({ ...x, awake: clamp(x.awake || 0, 0, x.to - x.from), stages: (x.stages || []).slice(0, 300) });
+    kept.sort((x, y) => x.from - y.from);
+    /* Getting up for a while splits a night in two. Gaps up to 90 minutes are joined and counted as awake. */
+    const out = [];
+    for (const x of kept) {
+      const p = out[out.length - 1], gap = p ? x.from - p.to : Infinity;
+      if (gap <= 90 * MIN && x.to - p.from < 16 * H && (p.app || '') === (x.app || '')) {
+        const off = Math.round((x.from - p.from) / MIN), w1 = p.to - p.from, w2 = x.to - x.from;
+        if (n(x.hr)) p.hr = n(p.hr) ? (p.hr * w1 + x.hr * w2) / (w1 + w2) : x.hr;
+        if (n(x.lo)) p.lo = n(p.lo) ? Math.min(p.lo, x.lo) : x.lo;
+        if (p.stages.length || x.stages.length) p.stages = [...p.stages, ['w', Math.round((p.to - p.from) / MIN), Math.round(gap / MIN)], ...x.stages.map(([c, s, l]) => [c, s + off, l])];
+        p.awake += gap + x.awake; p.to = x.to;
+      } else out.push({ ...x });
     }
     return out;
   }
+  function detected(phone, watch, items) {
+    const make = (x, src) => ({ bed: x.from, wake: x.to, lat: Math.round(x.awake / MIN), auto: src,
+      ...(MI.test(x.app || '') ? { mi: true } : {}), ...(Number.isFinite(x.hr) ? { hr: Math.round(x.hr), lo: Math.round(x.lo ?? x.hr) } : {}), ...(x.stages.length ? { hy: x.stages } : {}) });
+    const best = {}, out = {}, w = sessions(watch).map(x => make(x, 'watch')), p = sessions(phone).map(x => make(x, 'phone'));
+    for (const x of [...w, ...p]) { const id = 'n-' + dayKey(x.wake), b = best[id]; if (slept(x) >= 3 && (!b || (b.auto === x.auto && slept(x) > slept(b)))) best[id] = x; }
+    const sig = v => v && [v.bed, v.wake, v.lat, v.auto, v.hr ?? '', v.lo ?? '', (v.hy || []).length].join();
+    for (const id in best) {
+      const old = items[id], b = best[id];
+      /* A phone guess that was tapped "Looks right" still gives way to the band, which measures more. */
+      const open = !old || old.auto || (old.via === 'phone' && b.auto === 'watch');
+      if (!open || (old && old.auto === 'watch' && b.auto === 'phone') || sig(old) === sig({ ...b, hr: b.hr ?? old?.hr, lo: b.lo ?? old?.lo })) continue;
+      out[id] = { k: 'night', natural: !!old?.natural, ...(Number.isFinite(old?.hr) ? { hr: old.hr, lo: old.lo } : {}), ...b };
+    }
+    const taken = Object.values({ ...items, ...out }).filter(v => v.k === 'night' || v.k === 'nap').concat(Object.values(best));
+    for (const x of w) { const id = 'nap-' + x.bed; if (slept(x) < 3 && slept(x) >= 0.15 && !items[id] && !taken.some(v => v.bed < x.wake && v.wake > x.bed)) out[id] = { k: 'nap', ...x }; }
+    return out;
+  }
+  const median = a => { const s = a.slice().sort((x, y) => x - y), i = s.length >> 1; return s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2; };
+  /* Sleeping heart rate against this person's own usual: the median of up to 21 earlier nights, once there are 5.
+     "High" means 3 bpm over and outside the normal spread. That line is this app's own choice. */
+  function heartOf(night, nights) {
+    if (!Number.isFinite(night?.hr)) return null;
+    const past = nights.filter(n => n.wake < night.wake && Number.isFinite(n.hr)).sort((a, b) => b.wake - a.wake).slice(0, 21).map(n => n.hr);
+    if (past.length < 5) return { hr: night.hr, need: 5 - past.length };
+    const usual = Math.round(median(past)), spread = median(past.map(v => Math.abs(v - usual))) * 1.5, diff = night.hr - usual;
+    return { hr: night.hr, usual, diff, high: diff >= Math.max(3, spread) };
+  }
+  const evening = t => { const c = clock(t); return c < 12 ? c + 24 : c; };
+  /* One thing to work on, picked from the last 14 nights and scored on the last 7. */
+  function focus(nights, by, need, now) {
+    const rec = nights.filter(n => now - n.wake < 14 * 24 * H).sort((a, b) => a.wake - b.wake); if (rec.length < 3) return null;
+    const avg = rec.reduce((a, n) => a + by[dayKey(n.wake)], 0) / rec.length, usual = median(rec.map(n => evening(n.bed))), off = median(rec.map(n => Math.abs(evening(n.bed) - usual)));
+    const kind = avg < need - 0.5 ? 'longer' : off > 0.5 ? 'steady' : 'keep';
+    const hit = n => kind === 'steady' ? Math.abs(evening(n.bed) - usual) <= 0.5 : by[dayKey(n.wake)] >= need - 0.5, days = [];
+    for (let k = 6; k >= 0; k--) { const key = addDays(dayKey(now), -k), n = rec.find(x => dayKey(x.wake) === key); days.push({ key, hit: n ? hit(n) : null }); }
+    return { kind, usual, days, done: days.filter(d => d.hit).length, logged: days.filter(d => d.hit != null).length };
+  }
   /* Accept a pasted backup: known kinds, known fields, sane values only. */
+  function band(v) {
+    const n = Number.isFinite, o = {};
+    if (n(v.hr) && v.hr > 25 && v.hr < 220) { o.hr = Math.round(v.hr); o.lo = n(v.lo) ? Math.round(clamp(v.lo, 25, 220)) : o.hr; }
+    if (Array.isArray(v.hy)) { const h = v.hy.slice(0, 300).filter(s => Array.isArray(s) && /^[wldr]$/.test(s[0]) && n(s[1]) && n(s[2]) && s[1] >= 0 && s[2] >= 0 && s[1] + s[2] < 1500).map(s => [s[0], s[1], s[2]]); if (h.length) o.hy = h; }
+    if (v.mi === true) o.mi = true;
+    if (v.auto === 'watch' || v.auto === 'phone') o.auto = v.auto;
+    return o;
+  }
   function cleanBackup(raw) {
     const out = {}, n = Number.isFinite, t = v => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
     for (const [id, v] of Object.entries(raw)) {
       if (!v || typeof v !== 'object' || !/^(n-\d{4}-\d\d-\d\d|nap-\d+|c-\d+|settings)$/.test(id)) continue;
-      if ((v.k === 'night' || v.k === 'nap') && n(v.bed) && n(v.wake) && v.wake > v.bed && v.wake - v.bed < 24 * H) out[id] = { k: v.k, bed: v.bed, wake: v.wake, lat: n(v.lat) ? clamp(v.lat, 0, 240) : 0, natural: v.natural === true };
+      if ((v.k === 'night' || v.k === 'nap') && n(v.bed) && n(v.wake) && v.wake > v.bed && v.wake - v.bed < 24 * H) out[id] = { k: v.k, bed: v.bed, wake: v.wake, lat: n(v.lat) ? clamp(v.lat, 0, 240) : 0, natural: v.natural === true, ...band(v) };
       else if (v.k === 'check' && [v.t, v.v, v.wake, v.slept, v.debt, v.mid].every(n)) out[id] = { k: 'check', t: v.t, v: clamp(v.v, 1, 5), wake: v.wake, slept: v.slept, debt: v.debt, mid: v.mid };
       else if (id === 'settings' && n(v.need) && n(v.lat) && t(v.bed) && Array.isArray(v.wakes) && v.wakes.length === 7 && v.wakes.every(t)) {
         const o = out[id] = { k: 'set', need: clamp(v.need, 6.5, 10), lat: clamp(v.lat, 0, 120), bed: v.bed, wakes: v.wakes };
@@ -169,6 +222,6 @@
     return { week, workday: sw, free: sf, clockType, type: clockType < 3 ? 'early' : clockType < 5 ? 'middle' : 'late', shift: mf - mw,
       phase: wrap((mw + clockType) / 2), seed: Math.min(15, Math.max(0, NEED - week) / (1 - FADE)) };
   }
-  const api = { checkup, detected, cleanBackup, NEED, needTest, regularity, H, MIN, FADE, clamp, clock, wrap, slept, dayKey, addDays, at, debt, nextDebt, midSleep, curve, energyAt, zones, fitShift };
+  const api = { sessions, heartOf, focus, median, evening, checkup, detected, cleanBackup, NEED, needTest, regularity, H, MIN, FADE, clamp, clock, wrap, slept, dayKey, addDays, at, debt, nextDebt, midSleep, curve, energyAt, zones, fitShift };
   if (typeof module !== 'undefined') module.exports = api; else root.Sleep = api;
 })(typeof self !== 'undefined' ? self : this);

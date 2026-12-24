@@ -97,13 +97,16 @@ const level=h=>h<3?'Low':h<7?'Moderate':'High';
 
 /* One card at a time: whatever matters most right now */
 const tonightKey=c=>'n-'+M.dayKey(c.now);
+const hasBand=c=>c.nights.some(n=>n.auto==='watch');
 function pickCard(c){
   if(!c.s.work)return'checkup';
   if(c.live)return null;
-  const n=items[tonightKey(c)];
-  if(n?.auto&&c.now-n.wake<16*H)return'confirm';
+  const n=items[tonightKey(c)],up=plannedWake(M.dayKey(c.now),c.s);
+  if(n?.auto==='phone'&&c.now-n.wake<16*H)return'confirm';
+  if(n?.auto==='watch'&&c.now-n.wake<8*H&&ui.seen!==tonightKey(c))return'last';
   if(N&&!nat.phoneOn&&!nat.watchOn&&!ui.noTrack)return'track';
-  if(!n&&c.now>=plannedWake(M.dayKey(c.now),c.s)&&c.now<c.best-3*H)return'log';
+  if(!n&&c.now>=up&&c.now<c.best-3*H)return nat.watchOn&&nat.mi&&hasBand(c)?'sync':'log';
+  if(N?.openMi&&nat.watchSupported&&!nat.watchOn&&c.s.work&&!(c.now-ui.bandLater<3*864e5))return'band';
   const lc=c.checks[0];if((!lc||c.now-lc.t>3*H)&&c.now>c.wake+H&&c.now<c.best-H)return'feel';
   return null
 }
@@ -111,12 +114,17 @@ function renderCard(c){
   const k=pickCard(c),n=items[tonightKey(c)];$('cardBox').hidden=!k;if(!k)return;
   const T={
     checkup:'<h2>Make it yours</h2><p class="soft">Five quick questions, about a minute.</p><button class="go wide" data-do="checkup">Start the check-up</button>',
-    confirm:()=>`<div><h2>Did you sleep ${esc(dur(M.slept(n)))}?</h2><p class="soft">${esc(fmt(n.bed))} to ${esc(fmt(n.wake))}, from your ${n.auto==='watch'?'watch':'phone'}</p></div><div class="pair"><button data-do="fix">Fix it</button><button class="go" data-do="yes">Looks right</button></div><button class="bare" data-do="yesNat">Yes, and I woke up without an alarm</button>`,
-    track:'<h2>Skip the typing</h2><p class="soft">Your phone can log your sleep from movement and light. Keep it near your bed.</p><button class="go wide" data-do="phone">Track with this phone</button>'+(nat.watchSupported?'<button data-do="watch">I have a watch or band</button>':'')+'<button class="bare" data-do="noTrack">I\'ll add nights myself</button>',
+    confirm:()=>`<div><h2>Did you sleep ${esc(dur(M.slept(n)))}?</h2><p class="soft">${esc(fmt(n.bed))} to ${esc(fmt(n.wake))}, from your ${dev(n)}</p></div><div class="pair"><button data-do="fix">Fix it</button><button class="go" data-do="yes">Looks right</button></div><button class="bare" data-do="yesNat">Yes, and I woke up without an alarm</button>`,
+    last:()=>{const w=M.heartOf(n,c.nights),d=c.by[M.dayKey(n.wake)]-c.s.need;return`<div><p class="soft small">Last night, from your ${dev(n)}</p><p class="mid">${esc(dur(c.by[M.dayKey(n.wake)]))}</p><p class="soft">${d>=-.25?'You met your target.':esc(dur(-d))+' under your target.'}${w?.high?` Sleeping heart rate was ${w.diff} above your usual.`:w&&!w.need?' Sleeping heart rate was normal for you.':''}</p></div><div class="pair"><button data-do="seen">Got it</button><button class="go" data-do="detail">See details</button></div>`},
+    sync:'<div><h2>No sleep from your band yet</h2><p class="soft">Open Mi Fitness and pull down to sync, then come back.</p></div><button class="go wide" data-do="mi">Open Mi Fitness</button><button class="bare" data-do="fix">Add it myself</button>',
+    band:'<div><h2>Got your band?</h2><p class="soft">Connect it for more exact nights and your sleeping heart rate.</p></div><button class="go wide" data-do="band">Set up my band</button><button class="bare" data-do="bandLater">Not yet</button>',
+    track:'<h2>Skip the typing</h2><p class="soft">Your phone can log your sleep from movement and light. Keep it near your bed.</p><button class="go wide" data-do="phone">Track with this phone</button>'+(nat.watchSupported?'<button data-do="band">I have a watch or band</button>':'')+'<button class="bare" data-do="noTrack">I\'ll add nights myself</button>',
     log:'<h2>How did last night go?</h2><button class="go wide" data-do="fix">Add last night</button>',
     feel:()=>`<div><h2>How is your energy?</h2><p class="soft small">${c.checks.length<8?`${8-c.checks.length} more and your curve starts fitting you`:c.shift?`Your curve moved ${esc(dur(Math.abs(c.shift)))} ${c.shift>0?'later':'earlier'} to fit you`:'Your curve matches you so far'}</p></div><div class="faces">${['Drained','Low','Okay','Good','Sharp'].map((w,i)=>`<button data-v="${i+1}"><i style="--h:${5+i*5}px"></i>${w}</button>`).join('')}</div>`
   }[k];$('card').innerHTML=typeof T==='function'?T():T;
 }
+const dev=n=>n.mi?'band':n.auto==='phone'||n.via==='phone'?'phone':'watch';
+const seen=()=>{ui.seen=tonightKey(cur);keepUi();render()};
 const confirmNight=natural=>{const id=tonightKey(cur),{auto,...v}=items[id];save(id,{...v,natural,via:auto},'Thanks, saved')};
 
 function render(){
@@ -126,12 +134,12 @@ function render(){
     $('debt').textContent=D.logged||s.seed!=null?dur(D.hours):'?';$('debtSay').textContent=!D.logged&&s.seed==null?'Add a night to start':level(D.hours)+(guess?', first estimate':'');
     $('bedAt').textContent=fmt(c.best);$('bedSay').textContent=c.best>c.full+10*MIN?'30 min earlier than usual':'For '+dur((c.wakeNext-c.best)/H-s.lat/60)+' of sleep';
     const ev=dayPlan(c).filter(e=>e[1]>now||e[0]>now).slice(0,2);$('rows').innerHTML=ev.map((e,i)=>row(e[0]<=now?'Now':fmt(e[0]),e[2],e[3],i?'':'next')).join('');
-    renderCard(c);
+    renderCard(c);renderFocus(c);
     const eve=now>c.best-3*H&&now<c.wake+22*H;$('sleepBar').hidden=!c.live&&!eve;$('main').textContent=c.live?"I'm awake":'Going to sleep';
     $('logNight').textContent=c.live?'Cancel sleep':items[tonightKey(c)]?.k==='night'?'Edit last night':'Add last night';
     $('today').style.paddingBottom=$('sleepBar').hidden?'':'84px';draw()}
   if(tab==='tonight'){
-    $('planBed').textContent=fmt(c.bed);$('plan').value=planOff;$('plan').setAttribute('aria-valuetext',fmt(c.bed));$('planReset').hidden=!planOff&&!planWake;
+    $('alarm').hidden=!N?.alarm;$('alarm').textContent='Set an alarm for '+fmt(c.wakeNext);$('planBed').textContent=fmt(c.bed);$('plan').value=planOff;$('plan').setAttribute('aria-valuetext',fmt(c.bed));$('planReset').hidden=!planOff&&!planWake;
     if(document.activeElement!==$('planWake'))$('planWake').value=hm(c.wakeNext);
     const nd=M.nextDebt(D.hours,s.need,c.got);$('planSay').textContent=`You'd sleep ${dur(c.got)}. Your sleep debt would ${Math.abs(nd-D.hours)<.1?'stay at '+dur(nd):(nd<D.hours?'drop':'grow')+' to '+dur(nd)}.`;
     $('prep').innerHTML=(CAF[s.caf]?row(fmt(r5(c.bed-CAF[s.caf]*H)),'Last coffee','So it wears off in time'):'')+row(fmt(c.bed-3*H),'Dim the lights','And finish your last big meal')+row(fmt(c.bed-H),'Wind down','Put work and bright screens away')+row(fmt(c.bed),'Lights out',`Gives you ${s.lat} minutes to drift off`);
@@ -143,16 +151,51 @@ function render(){
     $('retake').textContent=k?'Retake the check-up':'Take the sleep check-up';$('retake').className=k?'wide':'go wide';
     if(document.activeElement!==$('need'))$('need').value=s.need;$('needOut').textContent=dur(s.need);
     const w=WEEK.map(d=>s.wakes[d]);$('daysSay').textContent=new Set(w).size===1?'Every day '+short(M.at('2026-01-05',w[0])):new Set(w.slice(0,5)).size===1&&w[5]===w[6]?`Weekdays ${short(M.at('2026-01-05',w[0]))}, weekends ${short(M.at('2026-01-05',w[5]))}`:'Different each day';
-    $('nativeSet').hidden=!N;$('watchBtn').hidden=!nat.watchSupported;sw('phoneSw',nat.phoneOn);$('phoneSay').textContent=nat.phoneOn&&nat.phoneStatus==='error'?'Could not start. Turn it off and on again.':'Uses movement and light';$('watchSay').textContent=nat.watchOn?'Connected through Health Connect':'Connect through Health Connect';
+    $('nativeSet').hidden=!N;$('watchBtn').hidden=!nat.watchSupported;sw('phoneSw',nat.phoneOn);$('phoneSay').textContent=nat.phoneOn&&nat.phoneStatus==='error'?'Could not start. Turn it off and on again.':'Uses movement and light';$('watchSay').textContent=nat.watchOn?(hasBand(c)?'Connected':'Connected, waiting for a night'):'Not connected';
     $('remBox').hidden=!N?.remind;$('remCaf').hidden=!CAF[s.caf];$('cafSay').textContent=CAF[s.caf]?`Around ${fmt(r5(c.best-CAF[s.caf]*H))} today`:'';
     $('where').textContent=N?'Everything stays on this phone. Ridgeline has no internet access.':'Saved in this browser only.'}
-  sw('ease',s.ease);sw('remWind',s.rem?.wind);sw('remCaf',s.rem?.coffee);sw('remWind2',s.rem?.wind);$('remWind2').hidden=!N?.remind;
-  if(tab==='science')science(c);
-  for(const i of['today','tonight','nights','me','science'])$(i).hidden=i!==tab;
-  document.querySelectorAll('nav button').forEach(b=>b.dataset.tab===(tab==='science'?'me':tab)?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
+  sw('ease',s.ease);sw('remWind',s.rem?.wind);sw('remCaf',s.rem?.coffee);sw('remWind2',s.rem?.wind);sw('remMorn',s.rem?.morning);$('remWind2').hidden=!N?.remind;
+  if(tab==='science')science(c);if(tab==='band')renderBand(c);
+  for(const i of['today','tonight','nights','me','science','band'])$(i).hidden=i!==tab;
+  document.querySelectorAll('nav button').forEach(b=>b.dataset.tab===(tab==='science'||tab==='band'?'me':tab)?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
   if(tab==='today')draw();if(tab==='tonight')drawNext();
 }
 const TYPE={early:['Early bird','Your body likes early nights and early mornings.'],middle:['In the middle','Your body clock sits between the early and late types.'],late:['Night owl','Your body clock runs late, so mornings are harder for you.']};
+
+const FOCUS={longer:c=>['Get closer to your target','A set bedtime works better than general advice. Tonight: '+fmt(c.best)+'.'],
+  steady:(c,f)=>['Keep the same bedtime','Aim for within 30 minutes of '+short(M.at('2026-01-05',two(Math.floor(f.usual%24))+':'+two(Math.floor(f.usual%1*60/5)*5)))+'. Late nights raise your sleeping heart rate.'],
+  keep:()=>['Keep it going','Your sleep is long enough and steady. Protect it.']};
+function renderFocus(c){
+  const f=M.focus(c.nights,c.by,c.s.need,c.now);$('focusBox').hidden=!f;if(!f)return;const[t,d]=FOCUS[f.kind](c,f);
+  $('focus').innerHTML=`<div><p class="soft small">This week</p><h2>${esc(t)}</h2></div><div class="dots" role="img" aria-label="${f.done} of ${f.logged} nights on track">${f.days.map(x=>`<span><i class="${x.hit?'hit':x.hit===false?'miss':''}"></i>${'SMTWTFS'[dow(x.key)]}</span>`).join('')}</div><p class="soft">${esc(d)}</p>`}
+
+/* One night up close */
+const STAGE={w:['Awake','#f3b08f'],r:['REM','#8fd0c8'],l:['Light','#4f9490'],d:['Deep','#2b6663']};
+function detail(key){
+  const n=cur.nights.find(n=>M.dayKey(n.wake)===key);if(!n||(!n.hy&&n.hr==null))return edit('night',key);
+  const [y,m,d]=key.split('-').map(Number),total=(n.wake-n.bed)/MIN,w=M.heartOf(n,cur.nights),sum={};(n.hy||[]).forEach(([c,,l])=>sum[c]=(sum[c]||0)+l);
+  const L=[head(key===M.dayKey(Date.now())?'Last night':'Night before '+new Date(y,m-1,d).toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'})),
+    el(`<div><p class="mid">${esc(dur(M.slept(n)))} asleep</p><p class="soft">${esc(fmt(n.bed))} to ${esc(fmt(n.wake))}${n.lat?', awake for '+esc(dur(n.lat/60)):''}</p></div>`)];
+  if(n.hr!=null)L.push(el(`<div class="heart"><b>${n.hr}</b><div><h3>Sleeping heart rate</h3><p class="soft">${w.need?`${w.need} more night${w.need===1?'':'s'} to learn your normal`:w.high?`${w.diff} above your usual ${w.usual}`:`Normal for you. Usual is ${w.usual}`}${n.lo!=null?`. Lowest ${n.lo}`:''}</p></div></div>`));
+  if(w?.high)L.push(para('A later bedtime or alcohol can do this. One high night is common, so watch the trend.'));
+  if(n.hy)L.push(el(`<div><div class="hyp">${n.hy.map(([c,s,l])=>`<i class="s-${c}" style="left:${M.clamp(s/total*100,0,100)}%;width:${M.clamp(l/total*100,.3,100)}%"></i>`).join('')}</div><div class="key">${['w','r','l','d'].filter(c=>sum[c]).map(c=>`<span><i class="s-${c}"></i>${STAGE[c][0]} ${esc(dur(sum[c]/60))}</span>`).join('')}</div><p class="soft small">Stages are a rough guess on any wrist band. The total is what counts.</p></div>`));
+  const na=el('<button type="button" class="line" role="switch"><span>I woke up without an alarm</span><i class="sw"></i></button>');na.setAttribute('aria-checked',!!n.natural);
+  na.onclick=()=>{const v=items[n.id];put(n.id,{...v,natural:!v.natural});na.setAttribute('aria-checked',!v.natural);tick()};
+  L.push(na,pair(btn('Fix the times',()=>edit('night',key)),btn('Done',close,'go')));open(L)}
+
+/* Band page: each step shows whether it is done, where the phone can tell */
+function renderBand(c){
+  const last=c.nights.filter(n=>n.auto==='watch').sort((a,b)=>b.wake-a.wake)[0],done=ui.band||{},mi=nat.mi;
+  $('bandSay').textContent=last?`Last night received: ${new Date(last.wake).toLocaleDateString('en-US',{weekday:'long'})}, up at ${fmt(last.wake)}.`:nat.watchOn?'Connected. Waiting for your first night.':'Five steps, about three minutes.';
+  const S=[
+    ['Pair it in Mi Fitness','Open Mi Fitness, add your band and let it update.',mi&&!!last||done[0],mi?'Open Mi Fitness':'Get Mi Fitness',()=>N?.openMi('app'),0],
+    ['Share sleep and heart rate','In Mi Fitness: Profile, Settings, Health Connect. Turn on sleep and heart rate.',!!last||done[1],'Open Mi Fitness',()=>N?.openMi('app'),1],
+    ['Let Ridgeline read it',nat.watchOn&&!nat.heartOn?'Sleep is on. Allow heart rate too, to see how it compares each night.':'Read only. It stays on this phone.',nat.watchOn&&nat.heartOn,'Allow access',()=>N?.watch(),null],
+    ['Stop the phone from closing Mi Fitness','In its battery settings, choose Unrestricted. Without this, nights can arrive late or not at all.',done[3],'Open its settings',()=>N?.openMi('settings'),3],
+    ['Turn on better sleep tracking','On the band: Sleep, swipe up, Sleep settings, Advanced monitoring. It uses more battery.',done[4],null,null,4]];
+  $('bandSteps').replaceChildren(...S.map(([t,d,ok,b,f,i],k)=>{const li=el(`<li><span class="num ${ok?'yes':''}">${ok?'✓':k+1}</span><div><h3>${esc(t)}</h3><p class="soft">${esc(d)}</p><div class="chips"></div></div></li>`),ch=li.querySelector('.chips');
+    if(!ok){if(b)ch.append(btn(b,f));if(i!=null)ch.append(btn('Done',()=>{ui.band={...done,[i]:true};keepUi();tick();render()}))}return li}));
+}
 
 function renderNights(c){
   const {s,D,now}=c,t0=M.dayKey(now),v=D.trail.filter(x=>x.got!=null),avg=v.length&&v.reduce((a,b)=>a+b.got,0)/v.length;
@@ -166,6 +209,7 @@ function renderNights(c){
   const mids=w=>{const a=rec.filter(n=>(s.work?!s.work.includes(new Date(n.wake).getDay()):[0,6].includes(new Date(n.wake).getDay()))===w).map(n=>{const x=M.clock((n.bed+n.wake)/2);return x>14?x-24:x});return a.length>1?a.reduce((p,q)=>p+q,0)/a.length:null},we=mids(true),wd=mids(false);
   if(we!=null&&wd!=null&&Math.abs(we-wd)>=.25)F.push([dur(Math.abs(we-wd)),`Days off run ${we>wd?'later':'earlier'}`,Math.abs(we-wd)<1?'Close enough to keep Mondays easy':'Like changing time zones every week']);
   const short_=v.filter(x=>x.got<s.need-1).length;if(v.length>=3)F.push([`${short_} of ${v.length}`,'Short nights','More than an hour under your target']);
+  const hs=c.nights.filter(n=>n.hr!=null&&now-n.wake<14*864e5).map(n=>n.hr);if(hs.length>=3)F.push([Math.round(M.median(hs))+' bpm','Usual sleeping heart rate',`Between ${Math.min(...hs)} and ${Math.max(...hs)} over two weeks`]);
   $('factBox').hidden=!F.length;$('facts').innerHTML=F.map(f=>row(...f)).join('');
 }
 function science(c){
@@ -201,7 +245,7 @@ function edit(kind,key,from){
   const na=el('<button type="button" class="line" role="switch"><span>I woke up without an alarm</span><i class="sw"></i></button>');na.setAttribute('aria-checked',natural);na.onclick=()=>{natural=!natural;na.setAttribute('aria-checked',natural);tick()};
   const day=new Date(y,m-1,d).toLocaleDateString('en-US',{weekday:'long'}),L=[head(nap?'Add a nap':key===M.dayKey(Date.now())?'Last night':`Night before ${day} ${d}`),stepBox('Fell asleep','edBed',bed,v=>{bed=v;lat=0;show()}),stepBox('Woke up','edWake',wake,v=>{wake=v;show()}),sum,err];
   if(!nap)L.push(na);
-  L.push(pair(old?btn('Delete',()=>{close();save(id,old.auto||old.via?{k:'skip'}:null,'Night deleted')}):btn('Cancel',close),ok));open(L);show()}
+  L.push(pair(old?btn('Delete',()=>{close();save(id,old.auto||old.via||nat.phoneOn||nat.watchOn?{k:'skip'}:null,'Night deleted')}):btn('Cancel',close),ok));if(old)L.push(btn('Cancel',close,'bare'));open(L);show()}
 
 const EXPLAIN=c=>[head('Sleep debt: '+dur(c.D.hours)),para('The sleep you have missed over the last two weeks. Recent nights count most, and extra sleep pays it back.'),
   para(level(c.D.hours)==='Low'?'You are in good shape. Keep your times steady.':level(c.D.hours)==='Moderate'?'An earlier night or two brings it down.':'It is pulling your energy down. Small steps work: half an hour earlier each night.'),
@@ -217,7 +261,7 @@ const Q=[
   {t:'How long do you take to fall asleep?',why:'So your bedtime leaves room for it.',b:()=>pick([[5,'A few minutes'],[15,'About 15 minutes'],[30,'About 30 minutes'],[45,'45 minutes or more']],'lat')},
   {t:'What about caffeine?',why:'Stronger drinks need an earlier cutoff.',b:()=>pick([['none','I skip it'],['cup','Coffee, tea or soda'],['strong','Energy drinks or pre-workout']],'caf')},
 ];
-function pick(o,k){const d=el('<div class="opts" role="radiogroup"></div>');d.append(...o.map(([v,t])=>{const b=btn(t,()=>{A[k]=v;tick();d.querySelectorAll('button').forEach(x=>x.setAttribute('aria-checked',x===b));setTimeout(next,160)},'opt');b.setAttribute('role','radio');b.setAttribute('aria-checked',A[k]===v);return b}));return[d]}
+function pick(o,k){const d=el('<div class="opts" role="radiogroup"></div>');d.append(...o.map(([v,t])=>{const b=btn(t,()=>{A[k]=v;tick();d.querySelectorAll('button').forEach(x=>x.setAttribute('aria-checked',x===b))},'opt');b.setAttribute('role','radio');b.setAttribute('aria-checked',A[k]===v);return b}));return[d]}
 const list=()=>Q.filter(x=>!x.on||x.on());
 function startCheckup(){A=freshA();q=0;if(!$('intake').open)$('intake').showModal();ask()}
 function ask(){
@@ -238,7 +282,7 @@ $('inBack').onclick=()=>{q=Math.max(0,q-1);ask()};$('inSkip').onclick=()=>{ui.sk
 function remind(){
   if(!N?.remind||!cur)return;const s=settings(),r=s.rem||{},out=[],now=Date.now();
   for(let k=1;k<=7;k++){const wk=plannedWake(M.addDays(cur.key,k),s),b=k===1?cur.best:bedFor(wk,cur.D.hours,s,cur.nights).best;
-    if(r.wind&&b-H>now)out.push([b-H,'wind']);if(r.coffee&&CAF[s.caf]&&b-CAF[s.caf]*H-20*MIN>now)out.push([b-CAF[s.caf]*H-20*MIN,'coffee'])}
+    if(r.wind&&b-H>now)out.push([b-H,'wind']);if(r.coffee&&CAF[s.caf]&&b-CAF[s.caf]*H-20*MIN>now)out.push([b-CAF[s.caf]*H-20*MIN,'coffee']);if(r.morning&&wk+30*MIN>now)out.push([wk+30*MIN,'morning'])}
   N.remind(JSON.stringify(out.map(([t,k])=>[Math.round(t),k])))}
 const flip=k=>()=>{const r={...(settings().rem||{})};r[k]=!r[k];if(r[k]&&N&&!nat.notify){ui.want=k;keepUi();N.askNotify();return}setS({rem:r});tick();toast(r[k]?'Reminder on':'Reminder off')};
 
@@ -247,7 +291,7 @@ const go=t=>{tab=t;close();render();scrollTo(0,0)};
 document.querySelector('nav').onclick=e=>{const b=e.target.closest('button');if(b){tick();go(b.dataset.tab)}};
 $('card').onclick=e=>{const b=e.target.closest('button');if(!b)return;
   if(b.dataset.v){const c=work(),t=Date.now();save('c-'+t,{k:'check',t,v:+b.dataset.v,wake:c.wake,slept:c.slept,debt:c.D.hours,mid:c.mid},'Got it, thanks');return}
-  ({checkup:startCheckup,yes:()=>confirmNight(false),yesNat:()=>confirmNight(true),fix:()=>edit('night',M.dayKey(Date.now())),phone:()=>N.phone(true),watch:()=>N.watch(),noTrack:()=>{ui.noTrack=true;keepUi();render()}})[b.dataset.do]?.()};
+  ({checkup:startCheckup,yes:()=>confirmNight(false),yesNat:()=>confirmNight(true),fix:()=>edit('night',M.dayKey(Date.now())),phone:()=>N.phone(true),mi:()=>N.openMi('app'),band:()=>go('band'),bandLater:()=>{ui.bandLater=Date.now();keepUi();render()},seen,detail:()=>{seen();detail(M.dayKey(Date.now()))},noTrack:()=>{ui.noTrack=true;keepUi();render()}})[b.dataset.do]?.()};
 $('main').onclick=()=>{const now=Date.now(),l=items.live;
   if(!l){save('live',{k:'live',bed:now},'Good night. Tap again when you wake up.');return}
   const h=(now-l.bed)/H,key=M.dayKey(now),hr=new Date(l.bed).getHours(),ex=items['n-'+key];
@@ -263,15 +307,16 @@ const R=$('ridge'),seek=e=>{const b=R.getBoundingClientRect();scrub=cur.wake+M.c
 R.onpointerdown=e=>{R.setPointerCapture(e.pointerId);seek(e)};R.onpointermove=e=>{if(scrub!=null)seek(e)};R.onpointerup=R.onpointercancel=()=>{scrub=null;if(!ui.scrubbed){ui.scrubbed=true;keepUi()}draw()};
 stepper(document.querySelector('[data-step=planWake]'),'planWake','06:30',v=>{planWake=v;render()});
 $('plan').oninput=e=>{planOff=+e.target.value;render()};$('planReset').onclick=()=>{planOff=0;planWake=null;render()};
-$('list').onclick=e=>{const b=e.target.closest('[data-day]');if(b)edit('night',b.dataset.day)};$('more').onclick=()=>{longList=!longList;render()};
+$('list').onclick=e=>{const b=e.target.closest('[data-day]');if(b)detail(b.dataset.day)};$('more').onclick=()=>{longList=!longList;render()};
 $('retake').onclick=startCheckup;$('need').oninput=e=>$('needOut').textContent=dur(+e.target.value);$('need').onchange=e=>{const v=+e.target.value;e.target.blur();setS({need:v,src:'you'},'Target set to '+dur(v))};
 $('ease').onclick=()=>{setS({ease:!settings().ease});tick()};
 $('days').onclick=()=>{const w=settings().wakes.slice();open(head('Wake-up times'),...WEEK.map(d=>stepBox(DAYS[d],'w'+d,w[d],v=>w[d]=v)),pair(btn('Cancel',close),btn('Save',()=>{close();setS({wakes:w},'Wake-up times saved')},'go')))};
-$('phoneSw').onclick=()=>N?.phone(!nat.phoneOn);$('watchBtn').onclick=()=>nat.watchOn?open(head('Watch or band'),para('Connected. Ridgeline reads the sleep your band\'s app saves to Health Connect. To disconnect, open Health Connect in your phone\'s settings.'),btn('Close',close,'wide')):open(head('Connect a watch or band'),para('First, turn on Health Connect inside your band\'s own app and let it share sleep. Then allow Ridgeline to read it.'),btn('Allow access',()=>{close();N?.watch()},'go wide'));
-$('remWind').onclick=$('remWind2').onclick=flip('wind');$('remCaf').onclick=flip('coffee');
+$('phoneSw').onclick=()=>N?.phone(!nat.phoneOn);$('watchBtn').onclick=()=>go('band');$('bandBack').onclick=()=>go('me');
+$('remWind').onclick=$('remWind2').onclick=flip('wind');$('remCaf').onclick=flip('coffee');$('remMorn').onclick=flip('morning');
+$('alarm').onclick=()=>{const d=new Date(cur.wakeNext);N?.alarm(d.getHours(),d.getMinutes())};
 $('openSci').onclick=()=>go('science');$('sciBack').onclick=()=>go('me');$('useNeed').onclick=e=>setS({need:+e.target.dataset.v,src:'you'},'Target updated');
 $('backup').onclick=async()=>{const t=JSON.stringify(items,null,1);if(N?.saveBackup){N.saveBackup(t);return}try{await navigator.clipboard.writeText(t);toast('Backup copied')}catch{toast('Copying was blocked here')}};
-const bring=t=>{let n=0;try{const b=M.cleanBackup(JSON.parse(t));for(const id in b)if(!items[id]||items[id].auto||id==='settings'){items[id]=b[id];n++}}catch{}if(n){keep();render();remind()}toast(n?`Restored ${n} entries`:'No Ridgeline data found in that file')};
+const bring=t=>{let n=0;try{const b=M.cleanBackup(JSON.parse(t));for(const id in b)if(id==='settings'?(!items.settings?.work||b[id].work):!items[id]||items[id].auto){items[id]=b[id];n++}}catch{}if(n){keep();render();remind()}toast(n?`Restored ${n} entries`:'No Ridgeline data found in that file')};
 self.ridgeRestore=bring;self.ridgeSay=t=>toast(t);
 $('restore').onclick=()=>{const ta=el('<textarea rows="4" id="paste" aria-label="Paste a backup" style="background:var(--ground);border:1px solid var(--line);border-radius:14px;padding:12px;width:100%"></textarea>');
   open(head('Restore a backup'),...(N?.openBackup?[btn('Choose a backup file',()=>{close();N.openBackup()},'go wide')]:[]),para('Or paste data copied from the web version:'),ta,btn('Add pasted data',()=>{const t=ta.value;close();bring(t)}))};
@@ -283,7 +328,7 @@ self.ridgeSync=()=>{if(!N)return;try{nat=JSON.parse(N.read())}catch{return}
   if(ui.want){const k=ui.want;if(nat.notify){delete ui.want;keepUi();setS({rem:{...(settings().rem||{}),[k]:true}});toast('Reminder on')}}
   render();remind()};
 self.ridgeDenied=()=>{if(ui.want){delete ui.want;keepUi();toast('Reminders need notifications allowed')}};
-self.ridgeBack=()=>{if(sheet.open){close();return true}if($('intake').open){if(q>0){q--;ask();return true}return false}if(tab==='science'){go('me');return true}if(tab!=='today'){go('today');return true}return false};
+self.ridgeBack=()=>{if(sheet.open){close();return true}if($('intake').open){if(q>0){q--;ask();return true}return false}if(tab==='science'||tab==='band'){go('me');return true}if(tab!=='today'){go('today');return true}return false};
 
 const ro=new ResizeObserver(()=>{if(tab==='today')draw();if(tab==='tonight')drawNext()});ro.observe($('ridge'));ro.observe($('next'));
 setInterval(()=>{if(!document.hidden&&scrub==null&&!sheet.open)render()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});

@@ -11,11 +11,11 @@ import android.content.SharedPreferences;
 import org.json.JSONArray;
 import org.json.JSONException;
 
-/** Sets wind-down and coffee reminders. The page sends only times and a kind; the wording lives in ReminderReceiver. */
+/** Sets the wind-down, coffee and morning reminders. The page sends only times and a kind; the wording lives in ReminderReceiver. */
 final class Reminders {
     static final String CHANNEL = "reminders", KIND = "kind";
     private static final String PREFS = "reminders", PLAN = "plan";
-    private static final int MAX = 14, BASE = 100;
+    private static final int MAX = 21, BASE = 100;
     private static final long WEEK = 8L * 24 * 60 * 60 * 1000;
 
     private Reminders() {}
@@ -36,7 +36,7 @@ final class Reminders {
                 JSONArray one = in.getJSONArray(i);
                 long t = one.getLong(0);
                 String kind = one.getString(1);
-                if (t > now && t < now + WEEK && (kind.equals("wind") || kind.equals("coffee"))) clean.put(new JSONArray().put(t).put(kind));
+                if (t > now && t < now + WEEK && ReminderReceiver.knows(kind)) clean.put(new JSONArray().put(t).put(kind));
             }
         } catch (JSONException e) { return; }
         String plan = clean.toString();

@@ -9,6 +9,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
+import android.provider.AlarmClock;
 import android.provider.Settings;
 import android.view.HapticFeedbackConstants;
 import android.webkit.JavascriptInterface;
@@ -32,6 +33,7 @@ import java.nio.charset.StandardCharsets;
 public class MainActivity extends Activity {
     private static final String HOST = "ridgeline.local", HOME = "https://" + HOST + "/index.html";
     private static final int ASK_PHONE = 1, ASK_WATCH = 2, ASK_NOTIFY = 3, SAVE = 4, OPEN = 5;
+    private static final String[] MI_APPS = {"com.xiaomi.wearable", "com.mi.health"};   // Mi Fitness, global and China
     private static final int MAX_BACKUP = 4 * 1024 * 1024;
     private WebView web;
     private volatile String watch = "[]";
@@ -120,6 +122,11 @@ public class MainActivity extends Activity {
         if (!isDestroyed()) web.evaluateJavascript(js, null);
     }
 
+    private String mi() {
+        for (String app : MI_APPS) if (getPackageManager().getLaunchIntentForPackage(app) != null) return app;
+        return null;
+    }
+
     private void openAppSettings() {
         startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null)));
     }
@@ -133,6 +140,8 @@ public class MainActivity extends Activity {
                     .put("phoneStatus", PhoneSleep.status(MainActivity.this))
                     .put("watchSupported", WatchSleep.supported())
                     .put("watchOn", WatchSleep.allowed(MainActivity.this))
+                    .put("heartOn", WatchSleep.heartAllowed(MainActivity.this))
+                    .put("mi", mi() != null)
                     .put("notify", Reminders.allowed(MainActivity.this))
                     .put("phone", PhoneSleep.segments(MainActivity.this))
                     .put("watch", new JSONArray(watch)).toString();
@@ -162,6 +171,25 @@ public class MainActivity extends Activity {
             if (text == null || text.length() > MAX_BACKUP) return;
             runOnUiThread(() -> { backup = text; choose(new Intent(Intent.ACTION_CREATE_DOCUMENT).putExtra(Intent.EXTRA_TITLE, "ridgeline-backup.json"), SAVE); });
         }
+        /** Opens Mi Fitness, its settings page (battery and permissions) or its store page. */
+        @JavascriptInterface public void openMi(String what) {
+            runOnUiThread(() -> {
+                String app = mi();
+                Intent i = app == null ? new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + MI_APPS[0]))
+                    : "settings".equals(what) ? new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", app, null))
+                    : getPackageManager().getLaunchIntentForPackage(app);
+                try { if (i != null) startActivity(i); }
+                catch (ActivityNotFoundException e) { run("self.ridgeSay&&self.ridgeSay('Could not open that')"); }
+            });
+        }
+        /** Hands the time to the phone's own clock app, which shows it for the person to confirm. */
+        @JavascriptInterface public void alarm(int hour, int minute) {
+            if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return;
+            runOnUiThread(() -> {
+                try { startActivity(new Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, hour).putExtra(AlarmClock.EXTRA_MINUTES, minute).putExtra(AlarmClock.EXTRA_MESSAGE, "Ridgeline")); }
+                catch (ActivityNotFoundException | SecurityException e) { run("self.ridgeSay&&self.ridgeSay('No clock app could set that')"); }
+            });
+        }
         @JavascriptInterface public void openBackup() { runOnUiThread(() -> choose(new Intent(Intent.ACTION_OPEN_DOCUMENT), OPEN)); }
 
         private void choose(Intent i, int code) {
@@ -169,7 +197,7 @@ public class MainActivity extends Activity {
             catch (ActivityNotFoundException e) { run("self.ridgeSay&&self.ridgeSay('No file app found')"); }
         }
         @JavascriptInterface public void watch() {
-            runOnUiThread(() -> { if (WatchSleep.supported()) requestPermissions(new String[]{WatchSleep.PERMISSION}, ASK_WATCH); });
+            runOnUiThread(() -> { if (WatchSleep.supported()) requestPermissions(new String[]{WatchSleep.SLEEP, WatchSleep.HEART}, ASK_WATCH); });
         }
     }
 
