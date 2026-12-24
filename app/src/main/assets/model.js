@@ -20,8 +20,8 @@
 
   /* Running balance over 14 nights. Old debt fades about 13% a night (7 day memory), the new shortfall is added,
      extra sleep pays it back. A night nobody logged changes nothing. */
-  function debt(byDay, need, today, span = 14) {
-    let b = 0, logged = 0; const trail = [];
+  function debt(byDay, need, today, span = 14, start = 0) {
+    let b = start, logged = 0; const trail = [];
     for (let k = span - 1; k >= 0; k--) {
       const key = addDays(today, -k), got = byDay[key];
       if (got != null) { b = Math.max(0, b * FADE + need - got); logged++; }
@@ -144,10 +144,31 @@
       if (!v || typeof v !== 'object' || !/^(n-\d{4}-\d\d-\d\d|nap-\d+|c-\d+|settings)$/.test(id)) continue;
       if ((v.k === 'night' || v.k === 'nap') && n(v.bed) && n(v.wake) && v.wake > v.bed && v.wake - v.bed < 24 * H) out[id] = { k: v.k, bed: v.bed, wake: v.wake, lat: n(v.lat) ? clamp(v.lat, 0, 240) : 0, natural: v.natural === true };
       else if (v.k === 'check' && [v.t, v.v, v.wake, v.slept, v.debt, v.mid].every(n)) out[id] = { k: 'check', t: v.t, v: clamp(v.v, 1, 5), wake: v.wake, slept: v.slept, debt: v.debt, mid: v.mid };
-      else if (id === 'settings' && n(v.need) && n(v.lat) && t(v.bed) && Array.isArray(v.wakes) && v.wakes.length === 7 && v.wakes.every(t)) out[id] = { k: 'set', need: clamp(v.need, 6.5, 10), lat: clamp(v.lat, 0, 120), bed: v.bed, wakes: v.wakes, ...(v.src === 'you' ? { src: 'you' } : {}) };
+      else if (id === 'settings' && n(v.need) && n(v.lat) && t(v.bed) && Array.isArray(v.wakes) && v.wakes.length === 7 && v.wakes.every(t)) {
+        const o = out[id] = { k: 'set', need: clamp(v.need, 6.5, 10), lat: clamp(v.lat, 0, 120), bed: v.bed, wakes: v.wakes };
+        if (v.src === 'you') o.src = 'you';
+        if (Array.isArray(v.work) && [v.onW, v.upW, v.onF, v.upF].every(t)) {
+          const work = [0, 1, 2, 3, 4, 5, 6].filter(d => v.work.includes(d));
+          Object.assign(o, { work, onW: v.onW, upW: v.upW, onF: v.onF, upF: v.upF, alarm: v.alarm === true, caf: ['none', 'cup', 'strong'].includes(v.caf) ? v.caf : 'cup', ease: v.ease !== false });
+          const c = checkup(o); o.phase = c.phase; o.seed = c.seed;
+        }
+      }
     }
     return out;
   }
-  const api = { detected, cleanBackup, NEED, needTest, regularity, H, MIN, FADE, clamp, clock, wrap, slept, dayKey, addDays, at, debt, nextDebt, midSleep, curve, energyAt, zones, fitShift };
+  /* Starting check-up. Same measures as the ultra-short Munich ChronoType Questionnaire (Ghotbi et al. 2020),
+     asked in this app's own words: when you fall asleep and wake on workdays and on days off.
+     clockType = middle of sleep on days off, corrected for catching up. The early/late cut-offs, the starting
+     debt and the blend used for the energy curve are this app's own choices. */
+  function checkup(a) {
+    const h = v => { const [p, q] = v.split(':').map(Number); return p + q / 60; }, len = (x, y) => wrap(h(y) - h(x)), half = (x, y) => wrap(h(x) + len(x, y) / 2);
+    const near = v => v > 14 ? v - 24 : v, W = a.work.length, F = 7 - W;
+    const sw = W ? len(a.onW, a.upW) : len(a.onF, a.upF), sf = F ? len(a.onF, a.upF) : sw;
+    const mw = near(W ? half(a.onW, a.upW) : half(a.onF, a.upF)), mf = F ? near(half(a.onF, a.upF)) : mw;
+    const week = (sw * W + sf * F) / 7, clockType = sf > sw ? mf - (sf - week) / 2 : mf;
+    return { week, workday: sw, free: sf, clockType, type: clockType < 3 ? 'early' : clockType < 5 ? 'middle' : 'late', shift: mf - mw,
+      phase: wrap((mw + clockType) / 2), seed: Math.min(15, Math.max(0, NEED - week) / (1 - FADE)) };
+  }
+  const api = { checkup, detected, cleanBackup, NEED, needTest, regularity, H, MIN, FADE, clamp, clock, wrap, slept, dayKey, addDays, at, debt, nextDebt, midSleep, curve, energyAt, zones, fitShift };
   if (typeof module !== 'undefined') module.exports = api; else root.Sleep = api;
 })(typeof self !== 'undefined' ? self : this);
