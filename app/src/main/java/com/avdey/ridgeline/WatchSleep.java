@@ -23,12 +23,15 @@ import org.json.JSONObject;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
  * Reads what a band or watch saved to Health Connect (built into Android 14 and later): sleep with its stages,
- * and the average and lowest heart rate inside each sleep. Nothing else is requested or read.
+ * the average and lowest heart rate inside each sleep, and the heart rate of the last 24 hours. Nothing else is requested or read.
  */
 @TargetApi(34)
 final class WatchSleep {
@@ -64,6 +67,31 @@ final class WatchSleep {
                 if (heartAllowed(c) && !all.isEmpty()) heart(c, m, all, out, all.size() - 1, done);
             }
             @Override public void onError(HealthConnectException e) { done.accept(new JSONArray()); }
+        });
+    }
+
+    /** The last 24 hours of heart rate as [time, bpm] pairs from one app: Mi Fitness if it has any, otherwise whichever has the most. */
+    static void pulse(Context c, List<String> first, BiConsumer<JSONArray, Boolean> done) {
+        HealthConnectManager m = heartAllowed(c) ? c.getSystemService(HealthConnectManager.class) : null;
+        if (m == null) { done.accept(new JSONArray(), false); return; }
+        Instant now = Instant.now();
+        TimeInstantRangeFilter range = new TimeInstantRangeFilter.Builder().setStartTime(now.minus(Duration.ofDays(1))).setEndTime(now).build();
+        ReadRecordsRequestUsingFilters<HeartRateRecord> request =
+            new ReadRecordsRequestUsingFilters.Builder<>(HeartRateRecord.class).setTimeRangeFilter(range).setAscending(false).setPageSize(3000).build();
+        m.readRecords(request, c.getMainExecutor(), new OutcomeReceiver<ReadRecordsResponse<HeartRateRecord>, HealthConnectException>() {
+            @Override public void onResult(ReadRecordsResponse<HeartRateRecord> response) {
+                Map<String, JSONArray> by = new HashMap<>();
+                for (HeartRateRecord r : response.getRecords()) {
+                    JSONArray a = by.computeIfAbsent(r.getMetadata().getDataOrigin().getPackageName(), k -> new JSONArray());
+                    for (HeartRateRecord.HeartRateSample s : r.getSamples()) a.put(new JSONArray().put(s.getTime().toEpochMilli()).put(s.getBeatsPerMinute()));
+                }
+                JSONArray best = new JSONArray();
+                for (String app : first) if (by.containsKey(app) && by.get(app).length() > 0) { done.accept(by.get(app), true); return; }
+                for (JSONArray a : by.values()) if (a.length() > best.length()) best = a;
+                done.accept(best, false);
+            }
+            // Usually a rate limit. Keep what is on screen and try again in a minute.
+            @Override public void onError(HealthConnectException e) { /* nothing to show */ }
         });
     }
 

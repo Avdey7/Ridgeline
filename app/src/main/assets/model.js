@@ -190,6 +190,16 @@
     if (v.auto === 'watch' || v.auto === 'phone') o.auto = v.auto;
     return o;
   }
+  /* The last 24 hours of heart rate: newest reading, extremes, and one low-to-high bar per half hour. */
+  function dayPulse(points, now) {
+    const p = (Array.isArray(points) ? points : []).filter(x => Array.isArray(x) && Number.isFinite(x[0]) && x[1] >= 25 && x[1] <= 240 && x[0] > now - 24 * H && x[0] <= now + 5 * MIN).sort((a, b) => a[0] - b[0]);
+    if (!p.length) return null;
+    const bars = new Map(), W = 30 * MIN;
+    for (const [t, v] of p) { const k = Math.floor(t / W) * W, b = bars.get(k); if (b) { b.lo = Math.min(b.lo, v); b.hi = Math.max(b.hi, v); } else bars.set(k, { t: k, lo: v, hi: v }); }
+    const v = p.map(x => x[1]);
+    return { t: p[p.length - 1][0], bpm: Math.round(p[p.length - 1][1]), lo: Math.min(...v), hi: Math.max(...v), bars: [...bars.values()] };
+  }
+
   function cleanBackup(raw) {
     const out = {}, n = Number.isFinite, t = v => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
@@ -222,6 +232,6 @@
     return { week, workday: sw, free: sf, clockType, type: clockType < 3 ? 'early' : clockType < 5 ? 'middle' : 'late', shift: mf - mw,
       phase: wrap((mw + clockType) / 2), seed: Math.min(15, Math.max(0, NEED - week) / (1 - FADE)) };
   }
-  const api = { sessions, heartOf, focus, median, evening, checkup, detected, cleanBackup, NEED, needTest, regularity, H, MIN, FADE, clamp, clock, wrap, slept, dayKey, addDays, at, debt, nextDebt, midSleep, curve, energyAt, zones, fitShift };
+  const api = { sessions, heartOf, dayPulse, focus, median, evening, checkup, detected, cleanBackup, NEED, needTest, regularity, H, MIN, FADE, clamp, clock, wrap, slept, dayKey, addDays, at, debt, nextDebt, midSleep, curve, energyAt, zones, fitShift };
   if (typeof module !== 'undefined') module.exports = api; else root.Sleep = api;
 })(typeof self !== 'undefined' ? self : this);

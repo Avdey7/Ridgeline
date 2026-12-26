@@ -161,7 +161,7 @@ function render(){
     $('ring').setAttribute('stroke-dashoffset',(1-done)*100);
     $('glance').classList.toggle('eve',left<5);
     $('rows').innerHTML=steps(dayPlan(c).filter(e=>e[1]>now||e[0]>now).slice(0,3),now);
-    renderCard(c);renderFocus(c);
+    renderCard(c);renderFocus(c);pulseTile();
     const eve=now>c.best-3*H&&now<c.wake+22*H;$('sleepBar').hidden=!c.live&&!eve;$('main').textContent=c.live?"I'm awake":'Going to sleep';
     $('today').style.paddingBottom=$('sleepBar').hidden?'':'84px';draw()}
   if(tab==='tonight'){
@@ -181,9 +181,9 @@ function render(){
     $('remBox').hidden=!N?.remind;$('remCaf').hidden=!CAF[s.caf];$('cafSay').textContent=CAF[s.caf]?`Around ${fmt(r5(c.best-CAF[s.caf]*H))} today`:'';
     $('where').textContent=N?'Everything stays on this phone. Ridgeline has no internet access.':'Saved in this browser only.'}
   sw('ease',s.ease);sw('remWind',s.rem?.wind);sw('remCaf',s.rem?.coffee);sw('remWind2',s.rem?.wind);sw('remMorn',s.rem?.morning);$('remWind2').hidden=!N?.remind;
-  if(tab==='science')science(c);if(tab==='band')renderBand(c);
-  for(const i of['today','tonight','nights','me','science','band'])$(i).hidden=i!==tab;
-  document.querySelectorAll('nav button').forEach(b=>b.dataset.tab===(tab==='science'||tab==='band'?'me':tab)?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
+  if(tab==='science')science(c);if(tab==='pulse')$('pulse').hidden=false,pulsePage();if(tab==='band')renderBand(c);
+  for(const i of['today','tonight','nights','me','science','band','pulse'])$(i).hidden=i!==tab;
+  document.querySelectorAll('nav button').forEach(b=>b.dataset.tab===(tab==='science'||tab==='band'?'me':tab==='pulse'?'today':tab)?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
   if(tab==='today')draw();if(tab==='tonight')drawNext();
 }
 const TYPE={early:['Early bird','Your body likes early nights and early mornings.'],middle:['In the middle','Your body clock sits between the early and late types.'],late:['Night owl','Your body clock runs late, so mornings are harder for you.']};
@@ -209,13 +209,51 @@ function detail(key){
   na.onclick=()=>{const v=items[n.id];put(n.id,{...v,natural:!v.natural});na.setAttribute('aria-checked',!v.natural);tick()};
   L.push(na,pair(btn('Fix the times',()=>edit('night',key)),btn('Done',close,'go')));open(L)}
 
+/* Pulse: the day comes from the band through Health Connect, a live reading straight from the band over Bluetooth */
+const live={s:'',bpm:0,name:'',buf:[],avg:0},busy=()=>['search','connect','on','loose'].includes(live.s),reading=()=>live.s==='on'||live.s==='loose';
+const day=()=>M.dayPulse([...(nat.pulse||[]),...(ui.pulse||[])],Date.now());
+const ago=t=>{const m=Math.round((Date.now()-t)/MIN);return m<2?'Just now':m<60?m+' minutes ago':'At '+fmt(t)};
+function bars(d,W,Ht,pad=0){const t0=Date.now()-24*H,lo=Math.min(d.lo-4,50),hi=Math.max(d.hi+4,90),w=Math.max(3,(W-pad)/48-2),X=t=>(t-t0)/(24*H)*(W-pad),Y=v=>6+(hi-v)/(hi-lo)*(Ht-12);
+  return{X,Y,lo,hi,svg:d.bars.map(b=>{const y=Y(b.hi),h=Math.max(w,Y(b.lo)-y);return`<rect x="${M.clamp(X(b.t+15*MIN)-w/2,0,W-pad-w).toFixed(1)}" y="${M.clamp(y,0,Ht-h).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${(w/2).toFixed(1)}" fill="#ff8f6b"/>`}).join('')}}
+function pulseTile(){
+  const on=!!N&&!!(nat.heartOn||nat.live&&nat.mi);$('pulseBox').hidden=!on;if(!on)return;const d=day();
+  $('puBig').innerHTML=d?`${d.bpm} <small>bpm</small>`:'Measure';$('puSay').textContent=d?ago(d.t):'No readings yet today';$('puMini').innerHTML=d?bars(d,132,56).svg:''}
+function pulsePage(){
+  const d=day();$('puDay').hidden=!d;pulseNow(d);if(!d)return;
+  $('puLo').textContent=d.lo+' bpm';$('puHi').textContent=d.hi+' bpm';
+  const el=$('puChart'),W=el.clientWidth,P=34;if(!W)return;const b=bars(d,W,160,P),n=cur.last,g=[60,80,100,120,140,160,180].filter(v=>v>b.lo&&v<b.hi).filter((v,i,a)=>a.length<4||i%2===0);
+  el.innerHTML=(n&&b.X(n.wake)>0?`<rect x="${Math.max(0,b.X(n.bed))}" y="0" width="${b.X(n.wake)-Math.max(0,b.X(n.bed))}" height="160" rx="8" fill="#14343a"/><text x="${(Math.max(0,b.X(n.bed))+b.X(n.wake))/2}" y="16" text-anchor="middle">Asleep</text>`:'')+g.map(v=>`<path d="M0 ${b.Y(v)}H${W-P}" stroke="#2a4f54"/><text x="${W}" y="${b.Y(v)+5}" text-anchor="end">${v}</text>`).join('')+b.svg+
+    [0,1,2,3].map(i=>{const t=Math.ceil((Date.now()-24*H)/(6*H))*6*H+i*6*H;return[t,b.X(t)]}).filter(([,x])=>x>20&&x<W-P-10).map(([t,x])=>`<text x="${x}" y="182" text-anchor="middle">${esc(short(t))}</text>`).join('');
+  el.setAttribute('aria-label',`Heart rate over the last 24 hours, from ${d.lo} to ${d.hi}`);$('puTip').textContent='Tap a bar to see its time.';
+  el.onpointerdown=el.onpointermove=e=>{if(e.type==='pointermove'&&!e.buttons)return;const x=e.clientX-el.getBoundingClientRect().left,q=d.bars.slice().sort((p,r)=>Math.abs(b.X(p.t+15*MIN)-x)-Math.abs(b.X(r.t+15*MIN)-x))[0];
+    $('puTip').textContent=`${fmt(q.t)} to ${fmt(q.t+30*MIN)}: ${q.lo===q.hi?q.lo:q.lo+' to '+q.hi} bpm`}}
+const SAYS={search:'Looking for your band. Turn on sharing first:',connect:'Found it. Connecting.',none:'Could not find your band. Check these three things, then try again:',quiet:'Connected, but no pulse came through. Turn Share HR off and on, then try again.',lost:'The band disconnected.',off:'Bluetooth is off.',denied:'Ridgeline needs the Nearby devices permission to hear your band.',loose:'No contact. Move the band a little higher and tighten it.'};
+function pulseNow(d=day()){
+  const s=live.s,on=reading(),t=live.buf.length?(Date.now()-live.buf[0][0])/1000:0,old=!d||Date.now()-d.t>H;
+  $('puTop').textContent=on?'Live'+(live.name?' from '+live.name:''):live.avg?'Your measurement':d?(nat.pulseMi?'Latest from your band':'Latest reading'):'Your pulse';
+  $('puNum').textContent=on?(s==='on'?live.bpm:'...'):live.avg||d?.bpm||'...';$('puNow').hidden=!on&&!live.avg&&!d;$('puNow').className=s==='on'?'beat':'';if(s==='on')$('puNow').style.setProperty('--b',(60/live.bpm).toFixed(2)+'s');
+  $('puText').textContent=s==='on'?(live.avg?`One-minute average: ${live.avg}. Stop when you like.`:`Sit still. ${Math.max(1,Math.ceil(60-t))} seconds to go.`):SAYS[s]||(live.avg?'Average of your live reading.':d?ago(d.t)+(old?'. Mi Fitness brings newer ones when it syncs.':''):nat.heartOn?'No readings yet. They arrive when Mi Fitness syncs.':'Take a live reading from your band.');
+  $('puHow').hidden=!['search','none','quiet'].includes(s)&&!(s===''&&!live.avg&&nat.live&&!ui.shared);
+  $('puLine').toggleAttribute('hidden',!on);if(on){const W=$('puLine').clientWidth||340,b=live.buf.filter(x=>x[0]>Date.now()-6e4),v=b.map(x=>x[1]),lo=Math.min(...v)-3,hi=Math.max(...v)+3;$('puLine').innerHTML=b.length>1?`<path d="${b.map((x,i)=>(i?'L':'M')+((x[0]-Date.now()+6e4)/6e4*(W-6)).toFixed(1)+' '+(6+(hi-x[1])/(hi-lo)*64).toFixed(1)).join('')}" fill="none" stroke="#ff8f6b" stroke-width="2.500" stroke-linejoin="round" stroke-linecap="round"/>`:''}
+  $('puGo').hidden=!nat.live;$('puGo').textContent=busy()?'Stop':s==='off'?'Turn on Bluetooth':s==='denied'?'Allow it':s||live.avg?'Measure again':'Measure now';
+  $('puAlt').hidden=busy()||!nat.mi||!old||!nat.heartOn;$('puAlt').textContent='Open Mi Fitness to sync'}
+/* Readings of 15 seconds or more join the day, as one average. */
+function keepPulse(){const b=live.buf;if(b.length>4&&b.at(-1)[0]-b[0][0]>=15e3){const end=b.at(-1)[0],v=b.filter(x=>x[0]>end-6e4).map(x=>x[1]);live.avg=Math.round(v.reduce((p,q)=>p+q,0)/v.length);ui.pulse=[...(ui.pulse||[]).filter(x=>x[0]>end-24*H),[end,live.avg]];keepUi()}live.buf=[]}
+const stopPulse=()=>{if(!live.s)return;const b=busy();live.s='';if(b)N?.live(false);keepPulse()};
+self.ridgePulse=(s,bpm,name)=>{const was=live.s;
+  if(s==='on'){if(!was)return;live.s=s;live.bpm=bpm;live.name=name;live.buf.push([Date.now(),bpm]);if(!ui.shared){ui.shared=true;keepUi()}
+    if(!live.avg&&Date.now()-live.buf[0][0]>=6e4){const v=live.buf.map(x=>x[1]);live.avg=Math.round(v.reduce((p,q)=>p+q,0)/v.length);tick()}pulseNow();return}
+  if(s==='search'){live.avg=0;live.buf=[];if(tab!=='pulse'){N.live(false);return}}
+  live.name=name;live.s=s==='stop'?'':s;if(!busy())keepPulse();if(tab==='pulse')pulsePage()};
+self.ridgeDay=(a,mi)=>{nat.pulse=a;nat.pulseMi=mi;if(scrub!=null||sheet.open||$('intake').open)return;if(tab==='today')pulseTile();if(tab==='pulse')pulsePage();if(tab==='band')renderBand(cur)};
+
 /* Band page: each step shows whether it is done, where the phone can tell */
 function renderBand(c){
   const last=c.nights.filter(n=>n.auto==='watch').sort((a,b)=>b.wake-a.wake)[0],done=ui.band||{},mi=nat.mi;
-  $('bandSay').textContent=last?`Last night received: ${new Date(last.wake).toLocaleDateString('en-US',{weekday:'long'})}, up at ${fmt(last.wake)}.`:nat.watchOn?'Connected. Waiting for your first night.':'Five steps, about three minutes.';
+  $('bandSay').textContent=last?`Last night received: ${new Date(last.wake).toLocaleDateString('en-US',{weekday:'long'})}, up at ${fmt(last.wake)}.`:nat.pulseMi?'Working. Your pulse is arriving, sleep comes after your first night.':nat.watchOn?'Connected. Waiting for your first night.':'Five steps, about three minutes.';
   const S=[
-    ['Pair it in Mi Fitness','Open Mi Fitness, add your band and let it update.',mi&&!!last||done[0],mi?'Open Mi Fitness':'Get Mi Fitness',()=>N?.openMi('app'),0],
-    ['Share sleep and heart rate','In Mi Fitness: Profile, Settings, Health Connect. Turn on sleep and heart rate.',!!last||done[1],'Open Mi Fitness',()=>N?.openMi('app'),1],
+    ['Pair it in Mi Fitness','Open Mi Fitness, add your band and let it update.',mi&&!!(last||nat.pulseMi)||done[0],mi?'Open Mi Fitness':'Get Mi Fitness',()=>N?.openMi('app'),0],
+    ['Share sleep and heart rate','In Mi Fitness: Profile, Third-party data, Health Connect, Connect. Allow sleep and heart rate.',!!(last||nat.pulseMi)||done[1],'Open Mi Fitness',()=>N?.openMi('app'),1],
     ['Let Ridgeline read it',nat.watchOn&&!nat.heartOn?'Sleep is on. Allow heart rate too, to see how it compares each night.':'Read only. It stays on this phone.',nat.watchOn&&nat.heartOn,'Allow access',()=>N?.watch(),null],
     ['Stop the phone from closing Mi Fitness','In its battery settings, choose Unrestricted. Without this, nights can arrive late or not at all.',done[3],'Open its settings',()=>N?.openMi('settings'),3],
     ['Turn on better sleep tracking','On the band: Sleep, swipe up, Sleep settings, Advanced monitoring. It uses more battery.',done[4],null,null,4]];
@@ -313,7 +351,7 @@ function remind(){
 const flip=k=>()=>{const r={...(settings().rem||{})};r[k]=!r[k];if(r[k]&&N&&!nat.notify){ui.want=k;keepUi();N.askNotify();return}setS({rem:r});tick();toast(r[k]?'Reminder on':'Reminder off')};
 
 /* Buttons */
-const go=t=>{tab=t;close();render();scrollTo(0,0)};
+const go=t=>{if(t!=='pulse'){stopPulse();live.avg=0}tab=t;close();render();scrollTo(0,0)};
 document.querySelector('nav').onclick=e=>{const b=e.target.closest('button');if(b){tick();go(b.dataset.tab)}};
 $('card').onclick=e=>{const b=e.target.closest('button');if(!b)return;
   if(b.dataset.v){feel(+b.dataset.v);return}
@@ -331,7 +369,8 @@ $('plus').onclick=()=>open(head('Add'),adder('moon',items[tonightKey(cur)]?.k===
 const faces=()=>{const d=el(`<div class="faces">${FACES}</div>`);d.onclick=e=>{const b=e.target.closest('button');if(b){close();feel(+b.dataset.v)}};return d};
 function feel(v){const c=work(),t=Date.now();if(t<c.wake){toast('Check in once your day has started');return}save('c-'+t,{k:'check',t,v,wake:c.wake,slept:c.slept,debt:c.D.hours,mid:c.mid},'Got it, thanks')}
 $('tNight').onclick=()=>cur.by[M.dayKey(Date.now())]!=null?detail(M.dayKey(Date.now())):edit('night',M.dayKey(Date.now()));
-$('tDebt').onclick=()=>cur.D.logged||cur.s.seed!=null?open(EXPLAIN(cur)):go('nights');$('tBed').onclick=()=>go('tonight');
+$('tDebt').onclick=()=>cur.D.logged||cur.s.seed!=null?open(EXPLAIN(cur)):go('nights');$('tBed').onclick=()=>go('tonight');$('tPulse').onclick=()=>go('pulse');$('puBack').onclick=()=>go('today');$('puAlt').onclick=()=>N?.openMi('app');
+$('puGo').onclick=()=>{tick();if(busy()){stopPulse();pulsePage();return}if(live.s==='off'){N.bluetooth();return}live.avg=0;live.buf=[];live.s='search';pulseNow();N.live(true)};
 $('allDay').onclick=()=>open(head('Your day'),el(`<ul class="tl">${steps(dayPlan(cur),Date.now())}</ul>`),btn('Close',close,'wide'));
 const R=$('ridge'),seek=e=>{const b=R.getBoundingClientRect();scrub=cur.wake+M.clamp((e.clientX-b.left)/b.width,0,1)*24*H;place(scrub);say()};
 const drop=()=>{if(scrub==null)return;scrub=null;if(!ui.scrubbed){ui.scrubbed=true;keepUi()}place(M.clamp(cur.now,cur.wake,cur.wake+24*H));say()};
@@ -362,7 +401,7 @@ self.ridgeDenied=()=>{if(ui.want){delete ui.want;keepUi();toast('Reminders need 
 self.ridgeBack=()=>{if(sheet.open){close();return true}if($('intake').open){if(q>0){q--;ask();return true}return false}if(tab==='science'||tab==='band'){go('me');return true}if(tab!=='today'){go('today');return true}return false};
 
 const ro=new ResizeObserver(()=>{if(tab==='today')draw();if(tab==='tonight')drawNext()});ro.observe($('ridge'));ro.observe($('next'));
-setInterval(()=>{if(!document.hidden&&scrub==null&&!sheet.open)render()},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();if(Date.now()-(self.hid||0)>10*MIN)walk()}else self.hid=Date.now()});
+setInterval(()=>{if(!document.hidden&&scrub==null&&!sheet.open){N?.pulse?.();render()}},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){render();if(Date.now()-(self.hid||0)>10*MIN)walk()}else self.hid=Date.now()});
 render();self.ridgeSync();walk();
 if(!items.settings&&!ui.skipped)startCheckup();
 }

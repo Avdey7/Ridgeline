@@ -7,6 +7,7 @@ Sleep debt and energy tracker with automatic sleep detection.
 - **Priority:** what you type or delete, then watch, then phone.
 - **Check-up:** five questions at first launch set the body clock, targets and starting estimate. They ask for the same sleep times as the ultra-short Munich ChronoType Questionnaire, in our own words.
 - **Night details:** time asleep, time awake, stages, and sleeping heart rate against your own usual.
+- **Pulse:** the last 24 hours from Health Connect, refreshed while the app is open, and a live reading over the standard Bluetooth heart rate service (Android 12+). On a Xiaomi band, turn on Settings > Share HR first. Bluetooth runs only while measuring.
 - **Weekly focus:** one habit to work on, chosen from your nights.
 - **Reminders:** optional, for winding down, the last coffee and a morning check.
 - **Privacy:** no internet permission. Data stays in the app's private storage. Use Me > Save a backup before uninstalling.

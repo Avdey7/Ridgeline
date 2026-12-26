@@ -3,6 +3,7 @@ package com.avdey.ridgeline;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.bluetooth.BluetoothAdapter;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -28,16 +29,20 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 /** Shows the bundled Ridgeline page and hands it the nights that the phone or a watch detected. */
 public class MainActivity extends Activity {
     private static final String HOST = "ridgeline.local", HOME = "https://" + HOST + "/index.html";
-    private static final int ASK_PHONE = 1, ASK_WATCH = 2, ASK_NOTIFY = 3, SAVE = 4, OPEN = 5;
+    private static final int ASK_PHONE = 1, ASK_WATCH = 2, ASK_NOTIFY = 3, SAVE = 4, OPEN = 5, ASK_LIVE = 6, BLUETOOTH_ON = 7;
     private static final String[] MI_APPS = {"com.xiaomi.wearable", "com.mi.health"};   // Mi Fitness, global and China
     private static final int MAX_BACKUP = 4 * 1024 * 1024;
     private WebView web;
     private volatile String watch = "[]";
+    private volatile String pulse = "[]";
+    private volatile boolean pulseMi;
     private String backup;
+    private LivePulse live;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override protected void onCreate(Bundle state) {
@@ -52,6 +57,11 @@ public class MainActivity extends Activity {
         // Safe here because the WebView can only ever show our own bundled files (see Pages).
         web.addJavascriptInterface(new Bridge(), "RidgeNative");
         setContentView(web);
+        // The name comes from another device, so it is passed as a quoted string and shown as plain text.
+        live = new LivePulse(this, (state, bpm, name) -> {
+            web.setKeepScreenOn(live.running());
+            run("self.ridgePulse&&self.ridgePulse('" + state + "'," + bpm + "," + JSONObject.quote(name) + ")");
+        });
         web.loadUrl(HOME);
     }
 
@@ -61,11 +71,26 @@ public class MainActivity extends Activity {
         refresh();
     }
 
+    /** Measuring stops when the app leaves the screen, so Bluetooth never runs in the background. */
+    @Override protected void onStop() {
+        super.onStop();
+        if (live.running()) { live.stop(); web.setKeepScreenOn(false); run("self.ridgePulse&&self.ridgePulse('stop',0,'')"); }
+    }
+
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
         if (code == ASK_PHONE) {
             if (PhoneSleep.allowed(this)) PhoneSleep.start(this);
             else if (!shouldShowRequestPermissionRationale(Manifest.permission.ACTIVITY_RECOGNITION)) openAppSettings();
+        }
+        if (code == ASK_LIVE) {
+            if (LivePulse.allowed(this)) live.start();
+            else {
+                run("self.ridgePulse&&self.ridgePulse('denied',0,'')");
+                boolean again = false;
+                for (String p : LivePulse.PERMISSIONS) again |= shouldShowRequestPermissionRationale(p);
+                if (!again) openAppSettings();
+            }
         }
         if (code == ASK_NOTIFY && !Reminders.allowed(this)) run("self.ridgeDenied&&self.ridgeDenied()");
         refresh();
@@ -79,6 +104,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == BLUETOOTH_ON) { if (result == RESULT_OK) live.start(); return; }
         String text = backup;
         if (code == SAVE) backup = null;
         if (result != RESULT_OK || data == null || data.getData() == null) return;
@@ -107,11 +133,20 @@ public class MainActivity extends Activity {
         }
     }
 
-    @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { live.stop(); web.destroy(); super.onDestroy(); }
 
     private void refresh() {
         if (WatchSleep.allowed(this)) WatchSleep.read(this, a -> { watch = a.toString(); tellPage(); });
         else { watch = "[]"; tellPage(); }
+        readPulse();
+    }
+
+    private void readPulse() {
+        WatchSleep.pulse(this, Arrays.asList(MI_APPS), (a, mi) -> {
+            pulse = a.toString();
+            pulseMi = mi;
+            run("self.ridgeDay&&self.ridgeDay(" + pulse + "," + mi + ")");   // numbers only
+        });
     }
 
     private void tellPage() {
@@ -141,6 +176,9 @@ public class MainActivity extends Activity {
                     .put("watchSupported", WatchSleep.supported())
                     .put("watchOn", WatchSleep.allowed(MainActivity.this))
                     .put("heartOn", WatchSleep.heartAllowed(MainActivity.this))
+                    .put("live", LivePulse.supported(MainActivity.this))
+                    .put("pulse", new JSONArray(pulse))
+                    .put("pulseMi", pulseMi)
                     .put("mi", mi() != null)
                     .put("notify", Reminders.allowed(MainActivity.this))
                     .put("phone", PhoneSleep.segments(MainActivity.this))
@@ -195,6 +233,24 @@ public class MainActivity extends Activity {
         private void choose(Intent i, int code) {
             try { startActivityForResult(i.addCategory(Intent.CATEGORY_OPENABLE).setType(code == SAVE ? "application/json" : "*/*"), code); }
             catch (ActivityNotFoundException e) { run("self.ridgeSay&&self.ridgeSay('No file app found')"); }
+        }
+        /** Looks for new heart rate readings while the app is open. */
+        @JavascriptInterface public void pulse() { runOnUiThread(MainActivity.this::readPulse); }
+        /** Starts or stops a live reading. The permission is asked for only at the first one. */
+        @JavascriptInterface public void live(boolean on) {
+            runOnUiThread(() -> {
+                if (!on) { live.stop(); web.setKeepScreenOn(false); }
+                else if (!LivePulse.supported(MainActivity.this)) return;
+                else if (LivePulse.allowed(MainActivity.this)) live.start();
+                else requestPermissions(LivePulse.PERMISSIONS, ASK_LIVE);
+            });
+        }
+        @SuppressWarnings("deprecation")
+        @JavascriptInterface public void bluetooth() {
+            runOnUiThread(() -> {
+                try { startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), BLUETOOTH_ON); }
+                catch (ActivityNotFoundException | SecurityException e) { run("self.ridgeSay&&self.ridgeSay('Turn Bluetooth on in settings')"); }
+            });
         }
         @JavascriptInterface public void watch() {
             runOnUiThread(() -> { if (WatchSleep.supported()) requestPermissions(new String[]{WatchSleep.SLEEP, WatchSleep.HEART}, ASK_WATCH); });
