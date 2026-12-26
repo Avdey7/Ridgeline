@@ -58,9 +58,9 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "RidgeNative");
         setContentView(web);
         // The name comes from another device, so it is passed as a quoted string and shown as plain text.
-        live = new LivePulse(this, (state, bpm, name) -> {
+        live = new LivePulse(this, (status, bpm, name) -> {
             web.setKeepScreenOn(live.running());
-            run("self.ridgePulse&&self.ridgePulse('" + state + "'," + bpm + "," + JSONObject.quote(name) + ")");
+            run("self.ridgePulse&&self.ridgePulse('" + status + "'," + bpm + "," + JSONObject.quote(name) + ")");
         });
         web.loadUrl(HOME);
     }
