@@ -4,7 +4,7 @@ Sleep debt and energy tracker with automatic sleep detection.
 
 - **Phone:** Google Sleep API (Play services, Android 10+), from movement and light.
 - **Band or watch:** Health Connect, read-only access to sleep and heart rate (Android 14+). Built around the Xiaomi Smart Band 11 through Mi Fitness, with a setup guide in Me > Watch or band. Other bands that write sleep to Health Connect work too.
-- **Priority:** what you type or delete, then watch, then phone.
+- **Priority:** what you type or delete, then watch, then phone. If the band has a night you typed yourself, the app offers to use the band's instead.
 - **Check-up:** five questions at first launch set the body clock, targets and starting estimate. They ask for the same sleep times as the ultra-short Munich ChronoType Questionnaire, in our own words.
 - **Night details:** time asleep, time awake, stages, and sleeping heart rate against your own usual.
 - **Pulse:** the last 24 hours from Health Connect, refreshed while the app is open, and a live reading over the standard Bluetooth heart rate service (Android 12+). On a Xiaomi band, turn on Settings > Share HR first. Bluetooth runs only while measuring.

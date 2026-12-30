@@ -121,6 +121,11 @@ const level=h=>h<3?'Low':h<7?'Moderate':'High';
 
 /* One card at a time: whatever matters most right now */
 const tonightKey=c=>'n-'+M.dayKey(c.now);
+/* What the band recorded for a night, even if that night was typed, fixed or deleted here */
+const bandNight=id=>M.detected([],nat.watch||[],{})[id];
+const useBand=id=>{const b=bandNight(id);if(b)save(id,{...b,natural:!!items[id]?.natural},'Using the night from your band')};
+/* True when the band has a night that is not shown because the person's own entry comes first */
+const hidden=id=>{const v=items[id],b=v&&(v.k==='night'||v.k==='skip')&&v.auto!=='watch'&&bandNight(id);return b||null};
 const hasBand=c=>c.nights.some(n=>n.auto==='watch');
 const FACES=['Drained','Low','Okay','Good','Sharp'].map((w,i)=>`<button data-v="${i+1}"><i style="--h:${5+i*5}px"></i>${w}</button>`).join('');
 function pickCard(c){
@@ -128,6 +133,7 @@ function pickCard(c){
   if(c.live)return'live';
   const n=items[tonightKey(c)],up=plannedWake(M.dayKey(c.now),c.s);
   if(n?.auto==='phone'&&c.now-n.wake<16*H)return'confirm';
+  if(n?.k==='night'&&hidden(tonightKey(c))&&ui.mine!==tonightKey(c))return'mine';
   if(N&&!nat.phoneOn&&!nat.watchOn&&!ui.noTrack)return'track';
   if(!n&&c.now>=up&&c.now<c.best-3*H)return nat.watchOn&&nat.mi&&hasBand(c)?'sync':'log';
   if(N?.openMi&&nat.watchSupported&&!nat.watchOn&&c.s.work&&!(c.now-ui.bandLater<3*864e5))return'band';
@@ -139,6 +145,7 @@ function renderCard(c){
   const T={
     checkup:'<h2>Make it yours</h2><p class="soft">Five quick questions, about a minute.</p><button class="go wide" data-do="checkup">Start the check-up</button>',
     confirm:()=>`<div><h2>Did you sleep ${esc(dur(M.slept(n)))}?</h2><p class="soft">${esc(fmt(n.bed))} to ${esc(fmt(n.wake))}, from your ${dev(n)}</p></div><div class="pair"><button data-do="fix">Fix it</button><button class="go" data-do="yes">Looks right</button></div><button class="bare" data-do="yesNat">Yes, and I woke up without an alarm</button>`,
+    mine:()=>{const b=hidden(tonightKey(c));return`<div><h2>Your band says ${esc(dur(M.slept(b)))}</h2><p class="soft">${esc(fmt(b.bed))} to ${esc(fmt(b.wake))}${b.hy?', with sleep stages':''}. You saved ${esc(dur(M.slept(n)))}.</p></div><div class="pair"><button data-do="keepMine">Keep mine</button><button class="go" data-do="useBand">Use the band</button></div>`},
     live:'<div><h2>Tracking your sleep</h2><p class="soft">Tap the button below when you get up.</p></div><button data-do="cancel">Cancel sleep</button>',
     sync:'<div><h2>No sleep from your band yet</h2><p class="soft">Open Mi Fitness and pull down to sync, then come back.</p></div><button class="go wide" data-do="mi">Open Mi Fitness</button><button class="bare" data-do="fix">Add it myself</button>',
     band:'<div><h2>Got your band?</h2><p class="soft">Connect it for more exact nights and your sleeping heart rate.</p></div><button class="go wide" data-do="band">Set up my band</button><button class="bare" data-do="bandLater">Not yet</button>',
@@ -284,11 +291,11 @@ function science(c){
 }
 
 /* Time control: big minus and plus, or tap the time for the phone's own clock */
-function stepper(box,id,val,on){
-  const w=document.createElement('div');w.innerHTML=`<button type="button" aria-label="15 minutes earlier">−</button><input type="time" id="${id}" required><button type="button" aria-label="15 minutes later">+</button>`;
+function stepper(box,id,val,on,by=15){
+  const w=document.createElement('div');w.innerHTML=`<button type="button" aria-label="${by} minutes earlier">−</button><input type="time" id="${id}" required><button type="button" aria-label="${by} minutes later">+</button>`;
   const[a,i,b]=w.children;i.value=val;const mv=d=>{const[p,q]=(i.value||'00:00').split(':').map(Number),t=(p*60+q+d+1440)%1440;i.value=two(Math.floor(t/60))+':'+two(t%60);tick();on?.(i.value)};
-  a.onclick=()=>mv(-15);b.onclick=()=>mv(15);i.onchange=()=>i.value&&on?.(i.value);box.append(w);return i}
-const stepBox=(label,id,val,on)=>{const d=document.createElement('div');d.className='step';const l=document.createElement('label');l.htmlFor=id;l.className='soft';l.textContent=label;d.append(l);stepper(d,id,val,on);return d};
+  a.onclick=()=>mv(-by);b.onclick=()=>mv(by);i.onchange=()=>i.value&&on?.(i.value);box.append(w);return i}
+const stepBox=(label,id,val,on,by)=>{const d=document.createElement('div');d.className='step';const l=document.createElement('label');l.htmlFor=id;l.className='soft';l.textContent=label;d.append(l);stepper(d,id,val,on,by);return d};
 
 /* Bottom sheet */
 const sheet=$('sheet'),body=$('sheetBody');
@@ -305,10 +312,13 @@ function edit(kind,key,from){
   const sum=el('<p style="font-size:24px;font-weight:700"></p>'),err=el('<p class="err" role="alert"></p>');
   const calc=()=>{const w=M.at(key,wake);let b=M.at(key,bed);if(b>=w)b=M.at(M.addDays(key,-1),bed);const h=(w-b)/H-lat/60;return{b,w,h,bad:w>Date.now()+MIN?'That wake time is still in the future. Try an earlier one.':h<=0?'Those times leave no sleep. Check them once more.':h>(nap?6:16)?`That makes ${dur(h)}. Check that AM and PM are right.`:''}};
   const show=()=>{const r=calc();sum.textContent=r.bad?'':dur(r.h)+' asleep';err.textContent=r.bad;ok.disabled=!!r.bad;ok.style.opacity=r.bad?.45:1};
-  const ok=btn('Save',()=>{const r=calc();if(r.bad)return;close();save(id,{k:nap?'nap':'night',bed:r.b,wake:r.w,lat,...(nap?{}:{natural})},dur(r.h)+(nap?' nap saved':' of sleep saved'))},'go');
+  const ok=btn('Save',()=>{const r=calc();if(r.bad)return;close();
+    if(old&&(old.auto||old.via)&&lat===old.lat&&Math.abs(r.b-old.bed)<MIN&&Math.abs(r.w-old.wake)<MIN){const{auto,...v}=old;save(id,auto==='watch'?{...old,natural}:{...v,natural,via:auto||old.via},'Thanks, saved');return}
+    save(id,{k:nap?'nap':'night',bed:r.b,wake:r.w,lat,...(nap?{}:{natural})},dur(r.h)+(nap?' nap saved':' of sleep saved'))},'go');
   const na=el('<button type="button" class="line" role="switch"><span>I woke up without an alarm</span><i class="sw"></i></button>');na.setAttribute('aria-checked',natural);na.onclick=()=>{natural=!natural;na.setAttribute('aria-checked',natural);tick()};
-  const day=new Date(y,m-1,d).toLocaleDateString('en-US',{weekday:'long'}),L=[head(nap?'Add a nap':key===M.dayKey(Date.now())?'Last night':`Night before ${day} ${d}`),stepBox('Fell asleep','edBed',bed,v=>{bed=v;lat=0;show()}),stepBox('Woke up','edWake',wake,v=>{wake=v;show()}),sum,err];
+  const day=new Date(y,m-1,d).toLocaleDateString('en-US',{weekday:'long'}),L=[head(nap?'Add a nap':key===M.dayKey(Date.now())?'Last night':`Night before ${day} ${d}`),stepBox('Fell asleep','edBed',bed,v=>{lat=old&&v===hm(old.bed)?old.lat:0;bed=v;show()},5),stepBox('Woke up','edWake',wake,v=>{wake=v;show()},5),el('<p class="soft small">Tap a time to set it to the minute.</p>'),sum,err];
   if(!nap)L.push(na);
+  const bn=!nap&&hidden(id);if(bn)L.push(btn(`Use my band: ${dur(M.slept(bn))}`,()=>{close();useBand(id)},'wide'));
   L.push(pair(old?btn('Delete',()=>{close();save(id,old.auto||old.via||nat.phoneOn||nat.watchOn?{k:'skip'}:null,'Night deleted')}):btn('Cancel',close),ok));if(old)L.push(btn('Cancel',close,'bare'));open(L);show()}
 
 const EXPLAIN=c=>[head('Sleep debt: '+dur(c.D.hours)),para('The sleep you have missed over the last two weeks. Recent nights count most, and extra sleep pays it back.'),
@@ -355,7 +365,7 @@ const go=t=>{if(t!=='pulse'){stopPulse();live.avg=0}tab=t;close();render();scrol
 document.querySelector('nav').onclick=e=>{const b=e.target.closest('button');if(b){tick();go(b.dataset.tab)}};
 $('card').onclick=e=>{const b=e.target.closest('button');if(!b)return;
   if(b.dataset.v){feel(+b.dataset.v);return}
-  ({checkup:startCheckup,yes:()=>confirmNight(false),yesNat:()=>confirmNight(true),fix:()=>edit('night',M.dayKey(Date.now())),phone:()=>N.phone(true),mi:()=>N.openMi('app'),band:()=>go('band'),bandLater:()=>{ui.bandLater=Date.now();keepUi();render()},cancel:()=>save('live',null,'Sleep cancelled'),noTrack:()=>{ui.noTrack=true;keepUi();render()}})[b.dataset.do]?.()};
+  ({checkup:startCheckup,yes:()=>confirmNight(false),yesNat:()=>confirmNight(true),fix:()=>edit('night',M.dayKey(Date.now())),phone:()=>N.phone(true),mi:()=>N.openMi('app'),band:()=>go('band'),useBand:()=>useBand(tonightKey(cur)),keepMine:()=>{ui.mine=tonightKey(cur);keepUi();tick();render()},bandLater:()=>{ui.bandLater=Date.now();keepUi();render()},cancel:()=>save('live',null,'Sleep cancelled'),noTrack:()=>{ui.noTrack=true;keepUi();render()}})[b.dataset.do]?.()};
 $('main').onclick=()=>{const now=Date.now(),l=items.live;
   if(!l){save('live',{k:'live',bed:now},'Good night. Tap again when you wake up.');return}
   const h=(now-l.bed)/H,key=M.dayKey(now),hr=new Date(l.bed).getHours(),ex=items['n-'+key];
